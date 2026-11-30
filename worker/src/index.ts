@@ -1,6 +1,5 @@
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
-import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl-js";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { bodyLimit } from "hono/body-limit";
@@ -28,23 +27,14 @@ import {
   MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
   resultStream,
 } from "./jobs";
-import { isCorporateNumber, reverse } from "./reverse";
+import { isCorporateNumber } from "./reverse";
+import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
-import { loadIndex, type StoreAt } from "./source";
 
-export type Env = {
+/** DataEnv は逆引きの索引 (Parquet) の置き場 (src/lookup.ts) */
+export type Env = DataEnv & {
   /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
   ASSETS: Fetcher;
-  /**
-   * 逆引きの索引 (Parquet) を読む data.queria.io の URL。data-gateway へのサービスバインディング
-   * (GATEWAY、entrypoint は Internal) で読む。同じゾーンの Worker からは data.queria.io を fetch で読めない
-   */
-  DATA_URL?: string;
-  GATEWAY?: Fetcher;
-  /** テストの索引の置き場。DATA_URL が無いときに読む */
-  DATA?: R2Bucket;
-  /** 索引の置き場 (DATA_URL か DATA の下)。FDL のリポジトリ (「…/」) か目録 (「….json」)。src/source.ts */
-  DATA_SOURCE: string;
   /** IP ごとの回数の上限。テストでは無い */
   LIMITER?: RateLimit;
   /** IP ごとの、候補の検索 (/v1/autocomplete) の回数の上限。テストでは無い */
@@ -318,47 +308,22 @@ app.get("/v1/jobs/:id/result", async (c) => {
   });
 });
 
-/**
- * 逆引きのファイルのフッターを拠点のキャッシュに置く。キーは置き場 (store) からのパスなので、置き場と索引のバージョンを
- * キャッシュのキーに含める (別の置き場の同じパスや、目録で同じパスに置き直したファイルのフッターを引かない)
- */
-const footers = (source: string, version: string) =>
-  cacheApiFooterCache(
-    caches.default,
-    `https://fdl.invalid/footer/${encodeURIComponent(source)}/${encodeURIComponent(version)}/`,
-  );
-
-const storeAt = (env: Env): StoreAt => {
-  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway } = env;
-  if (base) {
-    const f = gateway
-      ? (input: RequestInfo | URL, init?: RequestInit) => gateway.fetch(input, init)
-      : undefined;
-    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined });
-  }
-  if (bucket) return (prefix) => r2Store(bucket, prefix);
-  throw new Error("DATA_URL is not set");
-};
-
 app.get("/v1/reverse", async (c) => {
   const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
   if (!isCorporateNumber(corporateNumber)) {
     return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
   }
   const log = { reads: 0, bytes: 0 };
-  const index = await loadIndex(storeAt(c.env), c.env.DATA_SOURCE);
-  const company = await reverse(index, corporateNumber, {
-    cache: footers(c.env.DATA_SOURCE, index.version),
-    onRead: (bytes) => {
-      log.reads += 1;
-      log.bytes += bytes;
-    },
+  const lookup = await openLookup(c.env, (bytes) => {
+    log.reads += 1;
+    log.bytes += bytes;
   });
+  const company = await lookup.company(corporateNumber);
   c.header("X-R2-Reads", String(log.reads));
   c.header("X-R2-Bytes", String(log.bytes));
   if (!company) return fail(c, "not_found", "法人番号が見つかりません");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
-  return c.json({ ...company, source: sourceOf(index.version, attribution) });
+  return c.json({ ...company, source: sourceOf(lookup.version, attribution) });
 });
 
 // 仕様書。/ は仕様書を見せる

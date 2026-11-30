@@ -41,7 +41,7 @@ invoice AS (
     FROM {{ ref('stg_invoice_issuers') }}
 )
 SELECT right(corporate_number, 3) AS shard, corporate_number, name, furigana, kind,
-    prefecture_name, city_name, street_number, lg_code, assignment_date,
+    post_code, prefecture_name, city_name, street_number, lg_code, assignment_date,
     close_date, close_cause, successor_corporate_number, former_names, former_addresses, invoice
 FROM h LEFT JOIN former_names USING (corporate_number) LEFT JOIN former_addresses USING (corporate_number)
     LEFT JOIN invoice USING (corporate_number)

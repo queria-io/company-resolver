@@ -100,6 +100,9 @@ def source(path: Path) -> None:
         VALUES (?, ?, ?, ?, ?, ?, NULL, '301', ?, ?, CASE WHEN ? = '131024' THEN '2-2' ELSE '1-1' END, ?, ?, ?, ?, ?)
     """, [(*r[:8], r[8], r[8], FIRST, *r[9:]) for r in HISTORY])
     # 手続の区分 (01 新規・11 商号の変更・12 所在地の変更) と訂正の区分
+    # 郵便番号。千代田区の法人だけ持たせ、ほかは NULL (郵便番号の無い法人を試す)
+    con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN post_code VARCHAR")
+    con.execute("UPDATE h.mart_houjin_bangou_history SET post_code = '1000001' WHERE lg_code = '131016'")
     con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN process VARCHAR")
     con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN correct VARCHAR")
     con.execute("""

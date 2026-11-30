@@ -14,6 +14,8 @@ models:
         data_type: varchar
       - name: kind
         data_type: varchar
+      - name: post_code
+        data_type: varchar
       - name: prefecture_name
         data_type: varchar
       - name: city_name

@@ -179,6 +179,7 @@ const schemas = {
       name: str("商号"),
       furigana: nstr(),
       kind: str("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
+      postal_code: nstr("本店所在地の郵便番号 (7 桁)"),
       prefecture: nstr(),
       city: nstr(),
       street_number: nstr(),
@@ -407,7 +408,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を追加した CSV (UTF-8、BOM 付き)。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
+          "入力の列の後ろに corporate_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・lg_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {
