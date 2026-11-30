@@ -30,11 +30,10 @@ export type Env = {
   /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
   ASSETS: Fetcher;
   /**
-   * 逆引きの索引 (Parquet) を読む data.queria.io の URL。Queria の API トークン (QUERIA_TOKEN) を付けて、
-   * data-gateway へのサービスバインディング (GATEWAY) で読む。同じゾーンの Worker からは data.queria.io を fetch で読めない
+   * 逆引きの索引 (Parquet) を読む data.queria.io の URL。data-gateway へのサービスバインディング
+   * (GATEWAY、entrypoint は Internal) で読む。同じゾーンの Worker からは data.queria.io を fetch で読めない
    */
   DATA_URL?: string;
-  QUERIA_TOKEN?: string;
   GATEWAY?: Fetcher;
   /** テストの索引の置き場。DATA_URL が無いときに読む */
   DATA?: R2Bucket;
@@ -321,13 +320,12 @@ const footers = (source: string, version: string) =>
   );
 
 const storeAt = (env: Env): StoreAt => {
-  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway, QUERIA_TOKEN: token } = env;
+  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway } = env;
   if (base) {
-    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     const f = gateway
       ? (input: RequestInfo | URL, init?: RequestInit) => gateway.fetch(input, init)
       : undefined;
-    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined, headers });
+    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined });
   }
   if (bucket) return (prefix) => r2Store(bucket, prefix);
   throw new Error("DATA_URL is not set");

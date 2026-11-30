@@ -81,7 +81,7 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 ### 逆引き（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.company` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`）。読み先は `wrangler.jsonc` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。Queria の API 用のトークン（`{"data":["service"]}` の権限を持つもの）を secret の `QUERIA_TOKEN` に入れ（`npx wrangler secret put QUERIA_TOKEN`）、data-gateway へのサービスバインディング（`GATEWAY`）で読む。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.company` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`）。読み先は `wrangler.jsonc` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 
