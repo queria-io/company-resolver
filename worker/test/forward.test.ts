@@ -388,7 +388,7 @@ describe("/v1/forward/batch", () => {
     const res = await batch({ queries: [{ name: "クエリア" }, { address: "東京都" }] });
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: string; message: string } };
-    expect(body.error.code).toBe("invalid_parameter");
+    expect(body.error.code).toBe("invalid_request");
     expect(body.error.message).toContain("queries[1]");
   });
 

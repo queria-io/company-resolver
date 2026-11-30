@@ -64,7 +64,7 @@ const app = new Hono<{ Bindings: Env }>();
 
 /** エラーの code。一度出したら意味を変えない */
 export type ErrorCode =
-  | "invalid_parameter"
+  | "invalid_request"
   | "not_found"
   | "job_running"
   | "payload_too_large"
@@ -72,7 +72,7 @@ export type ErrorCode =
   | "internal";
 
 const ERROR_STATUS: Record<ErrorCode, ContentfulStatusCode> = {
-  invalid_parameter: 400,
+  invalid_request: 400,
   not_found: 404,
   job_running: 409,
   payload_too_large: 413,
@@ -91,7 +91,7 @@ app.onError((err, c) => {
     const code = (Object.keys(ERROR_STATUS) as ErrorCode[]).find(
       (k) => ERROR_STATUS[k] === err.status,
     );
-    return fail(c, code ?? "invalid_parameter", err.message || "要求を処理できません");
+    return fail(c, code ?? "invalid_request", err.message || "要求を処理できません");
   }
   console.error(err);
   return fail(c, "internal", "サーバーで問題が起きました");
@@ -163,7 +163,7 @@ const assetHeaders = async (
 
 app.get("/v1/forward", async (c) => {
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
-  if (typeof input === "string") return fail(c, "invalid_parameter", input);
+  if (typeof input === "string") return fail(c, "invalid_request", input);
   const { read, log, version } = assets(c.env.ASSETS);
   const answer = await forward(read, await loadCities(read), input);
   await assetHeaders(c, log, version);
@@ -173,9 +173,9 @@ app.get("/v1/forward", async (c) => {
 // 入力の途中から前方一致する法人の候補。name は商号の途中まで (平仮名・片仮名のフリガナも引ける)、limit は 1〜20 (既定 10)
 app.get("/v1/autocomplete", async (c) => {
   const name = c.req.query("name")?.trim() ?? "";
-  if (name === "") return fail(c, "invalid_parameter", "name は必須です");
+  if (name === "") return fail(c, "invalid_request", "name は必須です");
   if (Array.from(name).length > MAX_NAME_LENGTH) {
-    return fail(c, "invalid_parameter", `name は ${MAX_NAME_LENGTH} 文字以内にしてください`);
+    return fail(c, "invalid_request", `name は ${MAX_NAME_LENGTH} 文字以内にしてください`);
   }
   const limit = Math.min(MAX_SUGGESTIONS, Math.max(1, Number(c.req.query("limit") ?? 10) || 10));
   const { read, log, version } = assets(c.env.ASSETS);
@@ -187,19 +187,19 @@ app.get("/v1/autocomplete", async (c) => {
 /** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */
 const forwardBatch = async (c: Context<{ Bindings: Env }>, queries: unknown) => {
   if (!Array.isArray(queries) || queries.length === 0 || queries.length > MAX_BATCH) {
-    return fail(c, "invalid_parameter", `1〜${MAX_BATCH} 件の問い合わせを渡してください`);
+    return fail(c, "invalid_request", `1〜${MAX_BATCH} 件の問い合わせを渡してください`);
   }
   const inputs: Input[] = [];
   // 応答の input は渡された値のまま返す (呼んだ側が元の表と結合できるように)
   const echoes: { name: string; address: string | null }[] = [];
   for (const [i, q] of queries.entries()) {
     if (typeof q !== "object" || q === null) {
-      return fail(c, "invalid_parameter", `queries[${i}]: 問い合わせはオブジェクトにしてください`);
+      return fail(c, "invalid_request", `queries[${i}]: 問い合わせはオブジェクトにしてください`);
     }
     const name = "name" in q ? q.name : undefined;
     const address = "address" in q ? q.address : undefined;
     const input = inputOf(name, address, "limit" in q ? q.limit : undefined);
-    if (typeof input === "string") return fail(c, "invalid_parameter", `queries[${i}]: ${input}`);
+    if (typeof input === "string") return fail(c, "invalid_request", `queries[${i}]: ${input}`);
     inputs.push(input);
     echoes.push({
       name: String(name),
@@ -242,7 +242,7 @@ app.get("/v1/forward/batch", async (c) => {
   const names = c.req.queries("name") ?? [];
   const addresses = c.req.queries("address");
   if (addresses && addresses.length !== names.length) {
-    return fail(c, "invalid_parameter", "address は name と同じ数だけ渡してください");
+    return fail(c, "invalid_request", "address は name と同じ数だけ渡してください");
   }
   const limit = c.req.query("limit");
   return forwardBatch(
@@ -254,7 +254,7 @@ app.get("/v1/forward/batch", async (c) => {
 // 大きな CSV を非同期に照合する。本文に CSV (見出しの行が必要) を渡す。name_column (既定 name) が企業名、
 // address_column (既定 address、無ければ住所なし) が住所の列。encoding は utf-8 (既定) か shift_jis
 const JOB_ERROR_CODE = {
-  400: "invalid_parameter",
+  400: "invalid_request",
   413: "payload_too_large",
   429: "rate_limited",
 } as const satisfies Record<number, ErrorCode>;
@@ -264,10 +264,10 @@ app.post("/v1/jobs", async (c) => {
   if (length > MAX_JOB_BODY_BYTES) return fail(c, "payload_too_large", "CSV が大きすぎます");
   const encoding = c.req.query("encoding") ?? "utf-8";
   if (!["utf-8", "shift_jis"].includes(encoding)) {
-    return fail(c, "invalid_parameter", "encoding は utf-8 か shift_jis にしてください");
+    return fail(c, "invalid_request", "encoding は utf-8 か shift_jis にしてください");
   }
   const body = c.req.raw.body;
-  if (!body) return fail(c, "invalid_parameter", "本文に CSV を渡してください");
+  if (!body) return fail(c, "invalid_request", "本文に CSV を渡してください");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
   const job = await createJob(c.env, body, {
@@ -316,7 +316,7 @@ const footers = (source: string, version: string) =>
 app.get("/v1/reverse", async (c) => {
   const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
   if (!isCorporateNumber(corporateNumber)) {
-    return fail(c, "invalid_parameter", "corporate_number に 13 桁の法人番号を渡してください");
+    return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
   }
   const log = { reads: 0, bytes: 0 };
   const index = await loadIndex(c.env.DATA, c.env.DATA_SOURCE);

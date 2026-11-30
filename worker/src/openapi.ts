@@ -24,7 +24,7 @@ const query = (name: string, schema: object, description: string, required = fal
 });
 
 const ERRORS = {
-  400: error("パラメータが不正 (code: invalid_parameter)"),
+  400: error("パラメータが不正 (code: invalid_request)"),
   429: error("回数の上限を超えた (code: rate_limited)"),
   500: error("サーバーの問題 (code: internal)"),
 };
@@ -53,7 +53,7 @@ const schemas = {
           code: {
             type: "string",
             enum: [
-              "invalid_parameter",
+              "invalid_request",
               "not_found",
               "job_running",
               "payload_too_large",
