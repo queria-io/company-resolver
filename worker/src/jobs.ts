@@ -5,6 +5,7 @@
 // 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
 // 結果は結果のセグメントを順に連結して返す
 import { type AssetLog, assetFiles, rowReader } from "./assets";
+import { HOUJIN_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
 
@@ -43,6 +44,8 @@ export type Job = {
   id: string;
   created_at: string;
   rows: number;
+  /** 受け付けたときの正引きの索引のバージョン */
+  version: string | null;
   /** セグメントごとの行数 */
   segment_rows: number[];
   /** 入力の CSV の見出し */
@@ -124,6 +127,8 @@ export type CreateOptions = {
   nameColumn: string;
   addressColumn?: string;
   limit?: () => Promise<boolean>;
+  /** 正引きの索引のバージョン (応答の source.version) */
+  version?: string | null;
 };
 
 /**
@@ -147,7 +152,7 @@ export const createJob = async (
 const readJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
-  { encoding, nameColumn, addressColumn, limit }: CreateOptions,
+  { encoding, nameColumn, addressColumn, limit, version = null }: CreateOptions,
 ): Promise<Job | JobError> => {
   const invalid = (error: string): JobError => ({ error, status: 400 });
   const id = crypto.randomUUID();
@@ -193,6 +198,7 @@ const readJob = async (
     id,
     created_at: new Date().toISOString(),
     rows: count,
+    version,
     segment_rows: segmentRows,
     header,
     name_column: nameColumn,
@@ -243,7 +249,11 @@ export type JobStatus = {
   processed_rows: number;
   created_at: string;
   expires_at: string;
+  source: Source;
 };
+
+/** ジョブの結果の出典 */
+export const jobSource = (job: Job): Source => sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION]);
 
 export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<JobStatus> => {
   const done = (await listKeys(env, resultPrefix(job.id))).map((key) =>
@@ -256,6 +266,7 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
     processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
     expires_at: new Date(Date.parse(job.created_at) + RETENTION_DAYS * 86_400_000).toISOString(),
+    source: jobSource(job),
   };
 };
 

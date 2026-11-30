@@ -1,0 +1,25 @@
+// 応答の出典 (source)。法人番号公表サイトと適格請求書発行事業者公表サイトの利用規約は、出典の表示と、加工したときは
+// その旨の記載を求めるので、結果を公開するときは attribution を一緒に表示してもらう
+
+/** 索引のデータセット (Queria の company_resolver) */
+export const DATASET = "company_resolver";
+
+export const HOUJIN_ATTRIBUTION =
+  "出典：国税庁法人番号公表サイト（国税庁）（https://www.houjin-bangou.nta.go.jp/）のデータを Queria が加工して作成";
+export const INVOICE_ATTRIBUTION =
+  "出典：国税庁適格請求書発行事業者公表サイト（国税庁）（https://www.invoice-kohyo.nta.go.jp/）のデータを Queria が加工して作成";
+
+export type Source = { dataset: string; version: string | null; attribution: string[] };
+
+/** version は結果に使った索引のバージョン (データセットのバージョンの ID) */
+export const sourceOf = (version: string | null, attribution: string[]): Source => ({
+  dataset: DATASET,
+  version,
+  attribution,
+});
+
+/** CSV のように本文に載せられない応答のヘッダ。日本語を書けないので出典は URL エンコードする */
+export const sourceHeaders = (source: Source): Record<string, string> => ({
+  "X-Data-Version": source.version ?? "",
+  "X-Attribution": source.attribution.map(encodeURIComponent).join(","),
+});

@@ -1,0 +1,438 @@
+// 仕様書 (/openapi.json) と、それを人が読める形で出すページ (/docs)。応答の形を変えたら、ここも同じ PR で直す
+// (test/openapi.test.ts が、app の経路と仕様書のパスがそろっていることを確かめる)
+
+/** API のバージョン。1.0.0 より前は互換性を約束しない (worker/README.md の「API の互換性」) */
+export const API_VERSION = "0.1.0";
+
+const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
+const nstr = (description?: string) => ({
+  type: ["string", "null"],
+  ...(description ? { description } : {}),
+});
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const json = (schema: object, description: string) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+const error = (description: string) => json(ref("Error"), description);
+const query = (name: string, schema: object, description: string, required = false) => ({
+  name,
+  in: "query",
+  required,
+  description,
+  schema,
+});
+
+const ERRORS = {
+  400: error("パラメータが不正 (code: invalid_parameter)"),
+  429: error("回数の上限を超えた (code: rate_limited)"),
+  500: error("サーバーの問題 (code: internal)"),
+};
+
+const nameParam = query("name", { type: "string", maxLength: 200 }, "企業名", true);
+const addressParam = query(
+  "address",
+  { type: "string", maxLength: 200 },
+  "住所 (任意)。市区町村まであれば候補を絞る",
+);
+const limitParam = query(
+  "limit",
+  { type: "integer", minimum: 1, maximum: 20, default: 5 },
+  "返す候補の数",
+);
+
+const schemas = {
+  Error: {
+    type: "object",
+    required: ["error"],
+    properties: {
+      error: {
+        type: "object",
+        required: ["code", "message"],
+        properties: {
+          code: {
+            type: "string",
+            enum: [
+              "invalid_parameter",
+              "not_found",
+              "job_running",
+              "payload_too_large",
+              "rate_limited",
+              "internal",
+            ],
+            description: "エラーの種類。一度出した code の意味は変えない",
+          },
+          message: str("人が読むための説明 (日本語)"),
+        },
+      },
+    },
+  },
+  Source: {
+    type: "object",
+    required: ["dataset", "version", "attribution"],
+    properties: {
+      dataset: str("索引のデータセット (Queria の company_resolver)"),
+      version: nstr("結果に使った索引のバージョン (データセットのバージョンの ID)"),
+      attribution: {
+        type: "array",
+        items: { type: "string" },
+        description: "出典の表示。結果を公開するときは一緒に表示する",
+      },
+    },
+  },
+  Evidence: {
+    type: "object",
+    required: ["name", "legal_form", "city"],
+    properties: {
+      name: str(
+        "商号の照合の根拠。exact・former (旧商号)・edit(n) (編集距離 n) など。値の一覧は DESIGN.md",
+      ),
+      legal_form: { type: "string", enum: ["exact", "mismatch", "missing"] },
+      city: { type: "string", enum: ["exact", "mismatch", "missing"] },
+    },
+  },
+  Candidate: {
+    type: "object",
+    required: ["corporate_number", "name", "prefecture", "city", "lg_code", "evidence"],
+    properties: {
+      corporate_number: str("法人番号 (13 桁)"),
+      name: str("今の商号"),
+      former_name: str("旧商号と照合した候補の、その旧商号"),
+      prefecture: nstr(),
+      city: nstr(),
+      lg_code: str("本店の市区町村の全国地方公共団体コード (6 桁)"),
+      evidence: ref("Evidence"),
+    },
+  },
+  Answer: {
+    type: "object",
+    required: ["status", "same_name_count", "candidates"],
+    properties: {
+      status: {
+        type: "string",
+        enum: ["matched", "ambiguous", "candidates", "not_found"],
+        description: "matched は 1 件に絞れたとき",
+      },
+      same_name_count: {
+        type: ["integer", "null"],
+        description: "商号と法人格が入力と同じ法人の数",
+      },
+      candidates: { type: "array", items: ref("Candidate") },
+    },
+  },
+  Suggestion: {
+    type: "object",
+    required: [
+      "corporate_number",
+      "name",
+      "furigana",
+      "prefecture",
+      "city",
+      "street_number",
+      "lg_code",
+      "evidence",
+    ],
+    properties: {
+      corporate_number: str("法人番号 (13 桁)"),
+      name: str("今の商号"),
+      furigana: nstr("フリガナ。正引きで埋めた候補は null"),
+      prefecture: nstr(),
+      city: nstr(),
+      street_number: nstr("丁目番地等。正引きで埋めた候補は null"),
+      lg_code: nstr(),
+      former_name: str("旧商号と照合した候補の、その旧商号"),
+      evidence: {
+        type: "object",
+        description:
+          '前方一致は {"name": "exact" | "prefix"} か {"furigana": "exact" | "prefix"}。正引きで埋めた候補は正引きの evidence.name の値',
+      },
+    },
+  },
+  Invoice: {
+    type: "object",
+    required: [
+      "registration_number",
+      "status",
+      "registration_date",
+      "expire_date",
+      "disposal_date",
+      "as_of",
+    ],
+    properties: {
+      registration_number: str("登録番号 (T + 法人番号)"),
+      status: {
+        type: "string",
+        enum: ["registered", "scheduled", "expired", "revoked"],
+        description: "as_of の時点の状態",
+      },
+      registration_date: nstr("登録年月日 (YYYY-MM-DD)"),
+      expire_date: nstr("失効年月日"),
+      disposal_date: nstr("取消年月日"),
+      as_of: nstr("国税庁の配布ファイルの作成日"),
+    },
+  },
+  Company: {
+    type: "object",
+    properties: {
+      corporate_number: str("法人番号 (13 桁)"),
+      status: { type: "string", enum: ["active", "closed"] },
+      name: str("商号"),
+      furigana: nstr(),
+      kind: str("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
+      prefecture: nstr(),
+      city: nstr(),
+      street_number: nstr(),
+      lg_code: nstr(),
+      assignment_date: nstr("法人番号の指定年月日"),
+      close_date: nstr(),
+      close_cause: nstr("閉鎖の事由のコード"),
+      successor_corporate_number: nstr("合併で解散した法人の承継先の法人番号"),
+      former_names: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { name: str(), until: nstr("その商号でなくなった日") },
+        },
+      },
+      former_addresses: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            prefecture: nstr(),
+            city: nstr(),
+            street_number: nstr(),
+            lg_code: nstr(),
+            until: nstr(),
+          },
+        },
+      },
+      invoice: {
+        oneOf: [ref("Invoice"), { type: "null" }],
+        description: "適格請求書発行事業者の登録。登録したことのない法人は null",
+      },
+      source: ref("Source"),
+    },
+  },
+  Job: {
+    type: "object",
+    required: ["id", "status", "rows", "processed_rows", "created_at", "expires_at", "source"],
+    properties: {
+      id: str("ジョブの ID (UUID)"),
+      status: { type: "string", enum: ["running", "done"] },
+      rows: { type: "integer" },
+      processed_rows: { type: "integer" },
+      created_at: str(),
+      expires_at: str("結果を返す期限 (作成から 7 日)"),
+      source: ref("Source"),
+    },
+  },
+};
+
+const forwardResponse = {
+  allOf: [ref("Answer"), { type: "object", properties: { source: ref("Source") } }],
+};
+const batchResponse = {
+  type: "object",
+  required: ["results", "source"],
+  properties: {
+    results: {
+      type: "array",
+      description: "queries と同じ順・同じ数。input は渡した値のまま",
+      items: {
+        allOf: [
+          ref("Answer"),
+          {
+            type: "object",
+            properties: {
+              input: {
+                type: "object",
+                properties: { name: str(), address: nstr() },
+              },
+            },
+          },
+        ],
+      },
+    },
+    source: ref("Source"),
+  },
+};
+
+export const openapi = {
+  openapi: "3.1.0",
+  info: {
+    title: "Queria Company Resolver",
+    version: API_VERSION,
+    description: [
+      "企業名・住所から法人番号を照合し、法人番号から法人の状態を返す無料の API。API キーは不要。",
+      '結果を公開するときは `source.attribution` の出典も表示する。エラーは `{"error": {"code", "message"}}` の形で返す。',
+      "回数の上限は IP アドレスごと: `/v1/autocomplete` は 1 分に 600 回、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回、それ以外は合わせて 1 分に 300 回。",
+      "`info.version` はセマンティックバージョニングで付ける。1.0.0 より前は互換性を約束しないが、変えるときは [GitHub Releases](https://github.com/queria-io/company-resolver/releases) に書く。照合の規則は [DESIGN.md](https://github.com/queria-io/company-resolver/blob/main/DESIGN.md)。",
+    ].join("\n\n"),
+  },
+  servers: [{ url: "https://company-resolver.queria.io" }],
+  paths: {
+    "/v1/forward": {
+      get: {
+        summary: "企業名から法人番号の候補を返す",
+        parameters: [nameParam, addressParam, limitParam],
+        responses: { 200: json(forwardResponse, "照合の結果"), ...ERRORS },
+      },
+    },
+    "/v1/forward/batch": {
+      post: {
+        summary: "20 件までまとめて照合する",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["queries"],
+                properties: {
+                  queries: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 20,
+                    items: {
+                      type: "object",
+                      required: ["name"],
+                      properties: {
+                        name: str(),
+                        address: str(),
+                        limit: { type: "integer", minimum: 1, maximum: 20 },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: json(batchResponse, "queries と同じ順の結果"),
+          ...ERRORS,
+          413: error("本文が大きすぎる (code: payload_too_large)"),
+        },
+      },
+      get: {
+        summary: "20 件までまとめて照合する (GET)",
+        description:
+          "URL しか読めないツール (DuckDB の read_json など) 向け。name を繰り返し、address を渡すなら name と同じ数だけ同じ順に繰り返す",
+        parameters: [
+          query("name", { type: "array", items: { type: "string" } }, "企業名", true),
+          query("address", { type: "array", items: { type: "string" } }, "住所"),
+          limitParam,
+        ],
+        responses: { 200: json(batchResponse, "name と同じ順の結果"), ...ERRORS },
+      },
+    },
+    "/v1/autocomplete": {
+      get: {
+        summary: "商号の途中までの入力から法人の候補を返す",
+        description:
+          "前方一致する現存の法人を返す。平仮名・片仮名のフリガナでも引ける。前方一致する法人が limit に足りなければ正引きの候補で埋める",
+        parameters: [
+          nameParam,
+          query("limit", { type: "integer", minimum: 1, maximum: 20, default: 10 }, "返す候補の数"),
+        ],
+        responses: {
+          200: json(
+            {
+              type: "object",
+              required: ["candidates", "source"],
+              properties: {
+                candidates: { type: "array", items: ref("Suggestion") },
+                source: ref("Source"),
+              },
+            },
+            "候補",
+          ),
+          ...ERRORS,
+        },
+      },
+    },
+    "/v1/reverse": {
+      get: {
+        summary: "法人番号から法人の今の状態を返す",
+        parameters: [
+          query("corporate_number", { type: "string", pattern: "^\\d{13}$" }, "法人番号", true),
+        ],
+        responses: {
+          200: json(ref("Company"), "法人"),
+          404: error("法人番号が見つからない (code: not_found)"),
+          ...ERRORS,
+        },
+      },
+    },
+    "/v1/jobs": {
+      post: {
+        summary: "大きな CSV (10 万行・50 MB まで) を非同期に照合するジョブを作る",
+        parameters: [
+          query("name_column", { type: "string", default: "name" }, "企業名の列"),
+          query(
+            "address_column",
+            { type: "string" },
+            "住所の列。既定は見出しに address があればその列",
+          ),
+          query(
+            "encoding",
+            { type: "string", enum: ["utf-8", "shift_jis"], default: "utf-8" },
+            "文字コード",
+          ),
+        ],
+        requestBody: {
+          required: true,
+          content: { "text/csv": { schema: { type: "string" } } },
+        },
+        responses: {
+          202: json(ref("Job"), "作ったジョブ"),
+          ...ERRORS,
+          413: error("CSV が大きすぎる (code: payload_too_large)"),
+        },
+      },
+    },
+    "/v1/jobs/{id}": {
+      get: {
+        summary: "ジョブの進み具合",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          200: json(ref("Job"), "ジョブ"),
+          404: error("ジョブが見つからない (code: not_found)"),
+          ...ERRORS,
+        },
+      },
+    },
+    "/v1/jobs/{id}/result": {
+      get: {
+        summary: "ジョブの結果の CSV",
+        description:
+          "入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を追加した CSV (UTF-8、BOM 付き)。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: {
+          200: {
+            description: "結果の CSV",
+            content: { "text/csv": { schema: { type: "string" } } },
+          },
+          404: error("ジョブが見つからない (code: not_found)"),
+          409: error("照合が終わっていない (code: job_running)"),
+          ...ERRORS,
+        },
+      },
+    },
+  },
+  components: { schemas },
+};
+
+export const DOCS_HTML = `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queria Company Resolver API</title>
+</head>
+<body>
+<script id="api-reference" data-url="/openapi.json"></script>
+<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.74.0"></script>
+</body>
+</html>`;

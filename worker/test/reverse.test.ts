@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import fixtures from "virtual:index-fixture";
 
+import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 
 beforeAll(async () => {
@@ -56,6 +57,11 @@ describe("/v1/reverse", () => {
         expire_date: null,
         disposal_date: null,
         as_of: "2026-11-01",
+      },
+      source: {
+        dataset: "company_resolver",
+        version: expect.any(String),
+        attribution: [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION],
       },
     });
   });
