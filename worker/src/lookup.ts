@@ -49,8 +49,9 @@ export type Lookup = {
 export const openLookup = async (
   env: DataEnv,
   onRead?: (bytes: number) => void,
+  waitUntil?: (p: Promise<unknown>) => void,
 ): Promise<Lookup> => {
-  const index = await loadIndex(storeAt(env), env.DATA_SOURCE);
+  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, waitUntil);
   const cache = footers(env.DATA_SOURCE, index.version);
   return {
     version: index.version,
