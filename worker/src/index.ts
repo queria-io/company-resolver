@@ -1,6 +1,6 @@
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
-import { cacheApiFooterCache } from "@queria-io/fdl-js";
+import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl-js";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { bodyLimit } from "hono/body-limit";
@@ -24,14 +24,21 @@ import {
 } from "./jobs";
 import { isCorporateNumber, reverse } from "./reverse";
 import { DOCS_HTML, openapi } from "./openapi";
-import { loadIndex } from "./source";
+import { loadIndex, type StoreAt } from "./source";
 
 export type Env = {
   /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
   ASSETS: Fetcher;
-  /** 逆引きの索引 (Parquet) の置き場 */
-  DATA: R2Bucket;
-  /** 索引の置き場。FDL のリポジトリ (「…/」) か目録 (「….json」)。src/source.ts */
+  /**
+   * 逆引きの索引 (Parquet) を読む data.queria.io の URL。Queria の API トークン (QUERIA_TOKEN) を付けて、
+   * data-gateway へのサービスバインディング (GATEWAY) で読む。同じゾーンの Worker からは data.queria.io を fetch で読めない
+   */
+  DATA_URL?: string;
+  QUERIA_TOKEN?: string;
+  GATEWAY?: Fetcher;
+  /** テストの索引の置き場。DATA_URL が無いときに読む */
+  DATA?: R2Bucket;
+  /** 索引の置き場 (DATA_URL か DATA の下)。FDL のリポジトリ (「…/」) か目録 (「….json」)。src/source.ts */
   DATA_SOURCE: string;
   /** IP ごとの回数の上限。テストでは無い */
   LIMITER?: RateLimit;
@@ -313,13 +320,26 @@ const footers = (source: string, version: string) =>
     `https://fdl.invalid/footer/${encodeURIComponent(source)}/${encodeURIComponent(version)}/`,
   );
 
+const storeAt = (env: Env): StoreAt => {
+  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway, QUERIA_TOKEN: token } = env;
+  if (base) {
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    const f = gateway
+      ? (input: RequestInfo | URL, init?: RequestInit) => gateway.fetch(input, init)
+      : undefined;
+    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined, headers });
+  }
+  if (bucket) return (prefix) => r2Store(bucket, prefix);
+  throw new Error("DATA_URL is not set");
+};
+
 app.get("/v1/reverse", async (c) => {
   const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
   if (!isCorporateNumber(corporateNumber)) {
     return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
   }
   const log = { reads: 0, bytes: 0 };
-  const index = await loadIndex(c.env.DATA, c.env.DATA_SOURCE);
+  const index = await loadIndex(storeAt(c.env), c.env.DATA_SOURCE);
   const company = await reverse(index, corporateNumber, {
     cache: footers(c.env.DATA_SOURCE, index.version),
     onRead: (bytes) => {

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { loadIndex } from "../src/source";
+import { r2Store } from "@queria-io/fdl-js";
+
+import { loadIndex, type StoreAt } from "../src/source";
 
 const ID = "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c";
 
 /** prefix の下に、1 つのバージョンを main が指す FDL のデータセットを置いた R2 */
-const dataset = (prefix: string, table: object): R2Bucket => {
+const dataset = (prefix: string, table: object): StoreAt => {
   const files: Record<string, string> = {
     [`${prefix}fdl.json`]: JSON.stringify({ fdl: "0.1", data_dir: "tables/" }),
     [`${prefix}refs/heads/main`]: `${ID}\n`,
@@ -18,9 +20,10 @@ const dataset = (prefix: string, table: object): R2Bucket => {
       tables: { "reverse.company": table },
     }),
   };
-  return {
+  const bucket = {
     get: async (key: string) => (key in files ? new Response(files[key]) : null),
   } as unknown as R2Bucket;
+  return (p) => r2Store(bucket, p);
 };
 
 describe("loadIndex", () => {
