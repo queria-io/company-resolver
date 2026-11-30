@@ -209,7 +209,7 @@ app.post("/v1/jobs", async (c) => {
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
   });
-  if (typeof job === "string") return c.json({ error: job }, 400);
+  if ("error" in job) return c.json({ error: job.error }, job.status);
   return c.json(await jobStatus(c.env, job), 202);
 });
 

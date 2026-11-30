@@ -15,11 +15,11 @@
     // 大きな CSV の照合 (/v1/jobs) の入力と結果。ライフサイクルの規則で 7 日後に消す (src/jobs.ts の RETENTION_DAYS)
     { "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs" },
   ],
-  // 大きな CSV の照合の塊 (100 行ずつ)。同じ Worker の queue で 1 つずつ処理する
+  // 大きな CSV の照合のセグメント (1,000 行) とチャンク (20 行) のメッセージ。同じ Worker の queue で 1 つずつ処理する
   "queues": {
     "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs" }],
     "consumers": [
-      // 3 回失敗したメッセージは dead letter のキューに移り、その consumer が行を error にする (src/jobs.ts)
+      // 3 回再試行しても失敗したメッセージは dead letter のキューに移り、その consumer が行を error にする (src/jobs.ts)
       {
         "queue": "company-resolver-jobs",
         "max_batch_size": 1,

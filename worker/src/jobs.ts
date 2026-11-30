@@ -12,8 +12,13 @@ import { type Answer, forwardMany, loadCities } from "./forward";
 export const MAX_ROWS = 100_000;
 /** 1 回のジョブの CSV の大きさの上限。content-length の無い本文 (chunked) も読みながら数える */
 export const MAX_BODY_BYTES = 50 * 1024 * 1024;
-/** 1 つのセグメントの行数。受け付けで R2 に置く数とキューに積む数は、ジョブあたり MAX_ROWS / SEGMENT_ROWS (100) まで */
+/** 1 つのセグメントの行数の上限 */
 export const SEGMENT_ROWS = 1000;
+/**
+ * 1 つのセグメントの大きさ (JSON の文字数) の上限。チャンクの処理はセグメントを丸ごと読むので、行の長い CSV でも
+ * メモリに収まる大きさで区切る。セグメントの数は MAX_ROWS / SEGMENT_ROWS + MAX_BODY_BYTES / SEGMENT_BYTES (113) まで
+ */
+export const SEGMENT_BYTES = 4 * 1024 * 1024;
 /** 1 つのチャンクの行数。キューの 1 回の処理で正引きする数 (/v1/forward/batch の上限と同じ) */
 export const CHUNK_ROWS = 20;
 /** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す (worker/README.md のデプロイ) */
@@ -33,7 +38,8 @@ export type Job = {
   id: string;
   created_at: string;
   rows: number;
-  segments: number;
+  /** セグメントごとの行数 */
+  segment_rows: number[];
   /** 入力の CSV の見出し */
   header: string[];
   name_column: string;
@@ -62,43 +68,61 @@ const resultPrefix = (id: string) => `jobs/${id}/result/`;
 const resultKey = (id: string, segment: number) => `${resultPrefix(id)}${segment}.csv`;
 
 /** セグメントの行数とチャンクの数 */
-const segmentRows = (job: Job, segment: number) =>
-  Math.min(SEGMENT_ROWS, job.rows - segment * SEGMENT_ROWS);
+const segmentRows = (job: Job, segment: number) => job.segment_rows[segment] ?? 0;
 const chunksOf = (job: Job, segment: number) => Math.ceil(segmentRows(job, segment) / CHUNK_ROWS);
 
 /** ジョブの ID は UUID */
 export const isJobId = (s: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 
-/** ReadableStream<Uint8Array> を文字列に順に復号する。MAX_BODY_BYTES を超えたら CsvError を投げる */
+/**
+ * ReadableStream<Uint8Array> を文字列に順に復号する。MAX_BODY_BYTES を超えたとき、encoding として復号できない
+ * バイト列 (encoding を渡さずに Shift_JIS の CSV を送ったときなど) があったときは CsvError を投げる
+ */
 async function* decode(body: ReadableStream<Uint8Array>, encoding: string): AsyncGenerator<string> {
-  const decoder = new TextDecoder(encoding);
+  const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: false });
+  const decodeOrThrow = (bytes?: Uint8Array) => {
+    try {
+      return bytes ? decoder.decode(bytes, { stream: true }) : decoder.decode();
+    } catch {
+      throw new CsvError(`CSV を ${encoding} として読めません。encoding を確認してください`);
+    }
+  };
   let total = 0;
   for await (const bytes of body) {
     total += bytes.byteLength;
     if (total > MAX_BODY_BYTES) {
-      throw new CsvError(`CSV は ${MAX_BODY_BYTES / 1024 / 1024} MB までです`);
+      throw new BodyTooLargeError(`CSV は ${MAX_BODY_BYTES / 1024 / 1024} MB までです`);
     }
-    yield decoder.decode(bytes, { stream: true });
+    yield decodeOrThrow(bytes);
   }
-  yield decoder.decode();
+  yield decodeOrThrow();
 }
 
 /** addressColumn を渡さなければ、見出しに address があるときだけその列を住所にする */
+/** ジョブを作れなかった理由。status は HTTP の status */
+export type JobError = { error: string; status: 400 | 413 };
+
+/** 本文が MAX_BODY_BYTES を超えた */
+class BodyTooLargeError extends CsvError {}
+
 export type CreateOptions = { encoding: string; nameColumn: string; addressColumn?: string };
 
 /**
- * CSV を読み、SEGMENT_ROWS 行ずつ R2 に置いてキューに積む。誤りがあれば文言を返す (R2 に置いたセグメントは保持期間で消える)
+ * CSV を読み、SEGMENT_ROWS 行・SEGMENT_BYTES までのセグメントに分割して R2 に置き、キューに積む。誤りがあれば文言を返す (R2 に置いたセグメントは保持期間で消える)
  */
 export const createJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
   options: CreateOptions,
-): Promise<Job | string> => {
+): Promise<Job | JobError> => {
   try {
-    return await readJob(env, body, options);
+    const job = await readJob(env, body, options);
+    return typeof job === "string" ? { error: job, status: 400 } : job;
   } catch (e) {
-    if (e instanceof CsvError) return e.message;
+    if (e instanceof CsvError) {
+      return { error: e.message, status: e instanceof BodyTooLargeError ? 413 : 400 };
+    }
     throw e;
   }
 };
@@ -120,18 +144,23 @@ const readJob = async (
   const address = addressColumn ?? (header.includes("address") ? "address" : null);
   let count = 0;
   let segment: string[][] = [];
-  let segments = 0;
+  let bytes = 0;
+  const segmentRows: number[] = [];
   const flush = async () => {
-    await env.JOBS.put(inputKey(id, segments), JSON.stringify(segment));
-    segments += 1;
+    await env.JOBS.put(inputKey(id, segmentRows.length), JSON.stringify(segment));
+    segmentRows.push(segment.length);
     segment = [];
+    bytes = 0;
   };
   for await (const row of rows) {
     // 空の行 (末尾の改行など) は数えない。列が 1 つの CSV では空の行も企業名が空の行として残す (結果の行を入力とそろえる)
     if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
     if (count > MAX_ROWS) return `1 回のジョブは ${MAX_ROWS} 行までです`;
+    const size = JSON.stringify(row).length + 1;
+    if (segment.length > 0 && bytes + size > SEGMENT_BYTES) await flush();
     segment.push(row);
+    bytes += size;
     if (segment.length === SEGMENT_ROWS) await flush();
   }
   if (segment.length > 0) await flush();
@@ -140,7 +169,7 @@ const readJob = async (
     id,
     created_at: new Date().toISOString(),
     rows: count,
-    segments,
+    segment_rows: segmentRows,
     header,
     name_column: nameColumn,
     address_column: address,
@@ -148,12 +177,13 @@ const readJob = async (
   // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
   try {
-    // セグメントは MAX_ROWS / SEGMENT_ROWS = 100 個までなので、sendBatch (100 件まで) の 1 回で積める
-    await env.JOB_QUEUE.sendBatch(
-      Array.from({ length: segments }, (_, segment) => ({
-        body: { kind: "segment" as const, id, segment },
-      })),
-    );
+    // sendBatch は 1 回 100 件まで。セグメントは 113 個までなので 2 回までで積める
+    const messages = segmentRows.map((_, segment) => ({
+      body: { kind: "segment" as const, id, segment },
+    }));
+    for (let i = 0; i < messages.length; i += 100) {
+      await env.JOB_QUEUE.sendBatch(messages.slice(i, i + 100));
+    }
   } catch (e) {
     await env.JOBS.delete(jobKey(id));
     throw e;
@@ -197,7 +227,7 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
   );
   return {
     id: job.id,
-    status: done.length >= job.segments ? "done" : "running",
+    status: done.length >= job.segment_rows.length ? "done" : "running",
     rows: job.rows,
     processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
@@ -227,7 +257,7 @@ const ERROR_VALUES = [null, "error", null, null, null, null, null, null];
 /** 列の数を見出しにそろえる (足りない列は空、多い列は捨てる) */
 const inputValues = (job: Job, row: readonly string[]) => job.header.map((_, j) => row[j] ?? "");
 
-/** チャンクの入力の行 */
+/** チャンクの入力の行。入力のセグメントが無ければ null */
 const chunkRows = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number, chunk: number) => {
   const input = await env.JOBS.get(inputKey(job.id, segment));
   if (!input) return null;
@@ -267,8 +297,10 @@ export const processChunk = async (
   { id, segment, chunk }: { id: string; segment: number; chunk: number },
 ): Promise<void> => {
   const job = await loadJob(env, id);
-  const rows = job && (await chunkRows(env, job, segment, chunk));
-  if (!job || !rows) return;
+  if (!job) return;
+  const rows = await chunkRows(env, job, segment, chunk);
+  // 入力が無いときは失敗にする (やり直しを使い切ると dead letter のキューで行を error にする)
+  if (!rows) throw new Error(`missing input ${id}/${segment}`);
   const nameAt = job.header.indexOf(job.name_column);
   const addressAt = job.address_column === null ? -1 : job.header.indexOf(job.address_column);
   const inputs = rows.map((row) => {
@@ -308,9 +340,13 @@ export const failMessage = async (
       : Array.from({ length: chunksOf(job, message.segment) }, (_, chunk) => chunk);
   for (const chunk of chunks) {
     const key = chunkKey(job.id, message.segment, chunk);
-    // 先に正引きを終えたチャンクの結果は残す
-    if (message.kind === "segment" && (await env.JOBS.head(key))) continue;
-    const rows = (await chunkRows(env, job, message.segment, chunk)) ?? [];
+    // 先に正引きを終えたチャンクの結果は残す (チャンクのメッセージも、結果を置いたあとの連結で失敗したときは結果がある)
+    if (await env.JOBS.head(key)) continue;
+    // 入力が無いときも、行の数だけ入力の列を空にした error の行を置く (結果の行の数を入力とそろえる)
+    const count = Math.min(CHUNK_ROWS, segmentRows(job, message.segment) - chunk * CHUNK_ROWS);
+    const rows =
+      (await chunkRows(env, job, message.segment, chunk)) ??
+      Array.from({ length: count }, () => []);
     await env.JOBS.put(
       key,
       rows.map((row) => csvLine([...inputValues(job, row), ...ERROR_VALUES])).join(""),
@@ -349,7 +385,7 @@ export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStrea
     async pull(controller) {
       if (segment < 0) {
         controller.enqueue(encoder.encode(`\uFEFF${csvLine([...job.header, ...RESULT_COLUMNS])}`));
-      } else if (segment < job.segments) {
+      } else if (segment < job.segment_rows.length) {
         const object = await env.JOBS.get(resultKey(job.id, segment));
         if (!object) {
           controller.error(new Error(`missing segment ${segment}`));

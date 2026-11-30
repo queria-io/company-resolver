@@ -7,6 +7,8 @@ import {
   type JobMessage,
   type JobStatus,
   SEGMENT_ROWS,
+  failMessage,
+  loadJob,
   processChunk,
 } from "../src/jobs";
 
@@ -14,11 +16,12 @@ const post = (csv: string, query = "") =>
   app.request(`/v1/jobs${query}`, { method: "POST", body: csv }, env);
 
 /** ジョブのチャンクをすべて処理する (キューの配達を待たずに、同じ処理をテストから呼ぶ) */
-const processAll = async (job: JobStatus) => {
-  for (let segment = 0; segment * SEGMENT_ROWS < job.rows; segment++) {
-    const rows = Math.min(SEGMENT_ROWS, job.rows - segment * SEGMENT_ROWS);
+const processAll = async ({ id }: JobStatus) => {
+  const job = await loadJob(env, id);
+  if (!job) throw new Error(`missing job ${id}`);
+  for (const [segment, rows] of job.segment_rows.entries()) {
     for (let chunk = 0; chunk * CHUNK_ROWS < rows; chunk++) {
-      await processChunk(env, { id: job.id, segment, chunk });
+      await processChunk(env, { id, segment, chunk });
     }
   }
 };
@@ -147,7 +150,7 @@ describe("/v1/jobs", () => {
     expect((await app.request("/v1/jobs/abc", {}, env)).status).toBe(404);
   });
 
-  it("閉じていない引用符と、content-length の無い大きすぎる本文は 400", async () => {
+  it("閉じていない引用符は 400、content-length の無い大きすぎる本文は 413", async () => {
     expect((await post('name\n"株式会社クエリア\nx\n')).status).toBe(400);
     const big = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -162,7 +165,38 @@ describe("/v1/jobs", () => {
       { method: "POST", body: big, duplex: "half" } as RequestInit,
       env,
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(413);
+  });
+
+  it("行の長い CSV は、セグメントを大きさでも区切る", async () => {
+    const long = "あ".repeat(3_000_000);
+    const job = await run(`name,memo\n株式会社クエリア,${long}\nクエリア商事株式会社,${long}\n`);
+    expect((await loadJob(env, job.id))?.segment_rows).toEqual([1, 1]);
+    expect(await status(job.id)).toMatchObject({ status: "done", processed_rows: 2 });
+  });
+
+  it("入力のセグメントが無いチャンクは失敗にし、dead letter のキューで行の数だけ error を置く", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    await env.JOBS.delete(`jobs/${job.id}/input/0.json`);
+    await expect(processChunk(env, { id: job.id, segment: 0, chunk: 0 })).rejects.toThrow();
+    await failMessage(env, { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
+    expect((await status(job.id)).status).toBe("done");
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,", ""]);
+  });
+
+  it("encoding として復号できない CSV は 400", async () => {
+    // Shift_JIS の「会社」を encoding を渡さずに送る
+    const csv = new Uint8Array([137, 239, 142, 208, 10, 120, 10]);
+    expect((await app.request("/v1/jobs", { method: "POST", body: csv }, env)).status).toBe(400);
+  });
+
+  it("結果を置いたあとに dead letter のキューに移ったチャンクは、照合の結果を残す", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
+    await consume("company-resolver-jobs-dlq", { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text.split("\r\n")[1]).toContain(",1000000000001,");
   });
 
   it("列が 1 つの CSV では空の行も invalid の行として結果に残す", async () => {
