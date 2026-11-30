@@ -1,5 +1,9 @@
-// 大きな CSV の照合 (/v1/jobs)。受け取った CSV を CHUNK_ROWS 行ずつ R2 に置いてキューに積み、キューの consumer が
-// 1 塊ずつ正引きして結果の CSV の塊を R2 に置く。進み具合は結果の塊の数で数え、結果は塊を順につないで返す
+// 大きな CSV の照合 (/v1/jobs)。1 回の要求と 1 回のキューの処理で R2 とキューを呼ぶ回数を抑えるため、2 段に分割する。
+// - 受け付け: CSV を SEGMENT_ROWS 行のセグメントに分割して R2 に置き、セグメントごとのメッセージをキューに積む
+// - セグメントのメッセージ: CHUNK_ROWS 行のチャンクのメッセージに展開してキューに積む
+// - チャンクのメッセージ: 正引きして結果のチャンクを R2 に置き、セグメントのチャンクがそろえば結果のセグメントに連結する
+// 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
+// 結果は結果のセグメントを順に連結して返す
 import { type AssetLog, assetFiles, rowReader } from "./assets";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
@@ -8,29 +12,35 @@ import { type Answer, forwardMany, loadCities } from "./forward";
 export const MAX_ROWS = 100_000;
 /** 1 回のジョブの CSV の大きさの上限。content-length の無い本文 (chunked) も読みながら数える */
 export const MAX_BODY_BYTES = 50 * 1024 * 1024;
-/** 1 つの塊の行数。キューの 1 回の処理で正引きする数 */
-export const CHUNK_ROWS = 100;
-/** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す */
+/** 1 つのセグメントの行数。受け付けで R2 に置く数とキューに積む数は、ジョブあたり MAX_ROWS / SEGMENT_ROWS (100) まで */
+export const SEGMENT_ROWS = 1000;
+/** 1 つのチャンクの行数。キューの 1 回の処理で正引きする数 (/v1/forward/batch の上限と同じ) */
+export const CHUNK_ROWS = 20;
+/** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す (worker/README.md のデプロイ) */
 export const RETENTION_DAYS = 7;
+/** dead letter のキューの名前 (wrangler.jsonc) */
+export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 /** name の文字数の上限 (/v1/forward と同じ) */
 const MAX_NAME_LENGTH = 200;
 const MAX_ADDRESS_LENGTH = 200;
 
 export type JobEnv = { ASSETS: Fetcher; JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
-export type JobMessage = { id: string; chunk: number };
+export type JobMessage =
+  | { kind: "segment"; id: string; segment: number }
+  | { kind: "chunk"; id: string; segment: number; chunk: number };
 
 export type Job = {
   id: string;
   created_at: string;
   rows: number;
-  chunks: number;
+  segments: number;
   /** 入力の CSV の見出し */
   header: string[];
   name_column: string;
   address_column: string | null;
 };
 
-/** 結果の CSV で、入力の列の後ろに足す列 */
+/** 結果の CSV で、入力の列の後ろに追加する列 */
 const RESULT_COLUMNS = [
   "corporate_number",
   "status",
@@ -43,15 +53,24 @@ const RESULT_COLUMNS = [
 ];
 
 const jobKey = (id: string) => `jobs/${id}/job.json`;
-const inputKey = (id: string, chunk: number) => `jobs/${id}/input/${chunk}.json`;
-const outputPrefix = (id: string) => `jobs/${id}/output/`;
-const outputKey = (id: string, chunk: number) => `${outputPrefix(id)}${chunk}.csv`;
+const inputKey = (id: string, segment: number) => `jobs/${id}/input/${segment}.json`;
+const chunkPrefix = (id: string, segment?: number) =>
+  `jobs/${id}/output/${segment === undefined ? "" : `${segment}/`}`;
+const chunkKey = (id: string, segment: number, chunk: number) =>
+  `${chunkPrefix(id, segment)}${chunk}.csv`;
+const resultPrefix = (id: string) => `jobs/${id}/result/`;
+const resultKey = (id: string, segment: number) => `${resultPrefix(id)}${segment}.csv`;
+
+/** セグメントの行数とチャンクの数 */
+const segmentRows = (job: Job, segment: number) =>
+  Math.min(SEGMENT_ROWS, job.rows - segment * SEGMENT_ROWS);
+const chunksOf = (job: Job, segment: number) => Math.ceil(segmentRows(job, segment) / CHUNK_ROWS);
 
 /** ジョブの ID は UUID */
 export const isJobId = (s: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 
-/** ReadableStream<Uint8Array> を文字列の塊にする。MAX_BODY_BYTES を超えたら CsvError を投げる */
+/** ReadableStream<Uint8Array> を文字列に順に復号する。MAX_BODY_BYTES を超えたら CsvError を投げる */
 async function* decode(body: ReadableStream<Uint8Array>, encoding: string): AsyncGenerator<string> {
   const decoder = new TextDecoder(encoding);
   let total = 0;
@@ -69,7 +88,7 @@ async function* decode(body: ReadableStream<Uint8Array>, encoding: string): Asyn
 export type CreateOptions = { encoding: string; nameColumn: string; addressColumn?: string };
 
 /**
- * CSV を読み、CHUNK_ROWS 行ずつ R2 に置いてキューに積む。誤りがあれば文言を返す (R2 に置いた塊は保持期間で消える)
+ * CSV を読み、SEGMENT_ROWS 行ずつ R2 に置いてキューに積む。誤りがあれば文言を返す (R2 に置いたセグメントは保持期間で消える)
  */
 export const createJob = async (
   env: JobEnv,
@@ -94,44 +113,50 @@ const readJob = async (
   const first = await rows.next();
   if (first.done) return "CSV が空です";
   const header = first.value;
-  const nameAt = header.indexOf(nameColumn);
-  if (nameAt < 0) return `見出しに ${nameColumn} の列がありません`;
+  if (!header.includes(nameColumn)) return `見出しに ${nameColumn} の列がありません`;
   if (addressColumn !== undefined && !header.includes(addressColumn)) {
     return `見出しに ${addressColumn} の列がありません`;
   }
   const address = addressColumn ?? (header.includes("address") ? "address" : null);
   let count = 0;
-  let chunk: string[][] = [];
-  let chunks = 0;
+  let segment: string[][] = [];
+  let segments = 0;
   const flush = async () => {
-    await env.JOBS.put(inputKey(id, chunks), JSON.stringify(chunk));
-    chunks += 1;
-    chunk = [];
+    await env.JOBS.put(inputKey(id, segments), JSON.stringify(segment));
+    segments += 1;
+    segment = [];
   };
   for await (const row of rows) {
     // 空の行 (末尾の改行など) は数えない。列が 1 つの CSV では空の行も企業名が空の行として残す (結果の行を入力とそろえる)
     if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
     if (count > MAX_ROWS) return `1 回のジョブは ${MAX_ROWS} 行までです`;
-    chunk.push(row);
-    if (chunk.length === CHUNK_ROWS) await flush();
+    segment.push(row);
+    if (segment.length === SEGMENT_ROWS) await flush();
   }
-  if (chunk.length > 0) await flush();
+  if (segment.length > 0) await flush();
   if (count === 0) return "照合する行がありません";
   const job: Job = {
     id,
     created_at: new Date().toISOString(),
     rows: count,
-    chunks,
+    segments,
     header,
     name_column: nameColumn,
     address_column: address,
   };
+  // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
-  // sendBatch は 1 回に 100 件まで
-  const messages = Array.from({ length: chunks }, (_, chunk) => ({ body: { id, chunk } }));
-  for (let i = 0; i < messages.length; i += 100) {
-    await env.JOB_QUEUE.sendBatch(messages.slice(i, i + 100));
+  try {
+    // セグメントは MAX_ROWS / SEGMENT_ROWS = 100 個までなので、sendBatch (100 件まで) の 1 回で積める
+    await env.JOB_QUEUE.sendBatch(
+      Array.from({ length: segments }, (_, segment) => ({
+        body: { kind: "segment" as const, id, segment },
+      })),
+    );
+  } catch (e) {
+    await env.JOBS.delete(jobKey(id));
+    throw e;
   }
   return job;
 };
@@ -144,35 +169,37 @@ export const loadJob = async (env: Pick<JobEnv, "JOBS">, id: string): Promise<Jo
   return expired ? null : job;
 };
 
-/** 終わった塊の数 (結果の塊の数) */
-const doneChunks = async (env: Pick<JobEnv, "JOBS">, id: string): Promise<number> => {
-  let done = 0;
+/** prefix の下のオブジェクトのキー */
+const listKeys = async (env: Pick<JobEnv, "JOBS">, prefix: string): Promise<string[]> => {
+  const keys: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = await env.JOBS.list({ prefix: outputPrefix(id), cursor });
-    done += page.objects.length;
+    const page = await env.JOBS.list({ prefix, cursor });
+    keys.push(...page.objects.map((o) => o.key));
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  return done;
+  return keys;
 };
 
 export type JobStatus = {
   id: string;
   status: "running" | "done";
   rows: number;
-  /** 照合を終えた行の数 (塊の単位で数える) */
+  /** 照合を終えた行の数 (セグメントの単位で数える) */
   processed_rows: number;
   created_at: string;
   expires_at: string;
 };
 
 export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<JobStatus> => {
-  const done = await doneChunks(env, job.id);
+  const done = (await listKeys(env, resultPrefix(job.id))).map((key) =>
+    Number(key.slice(resultPrefix(job.id).length, -".csv".length)),
+  );
   return {
     id: job.id,
-    status: done >= job.chunks ? "done" : "running",
+    status: done.length >= job.segments ? "done" : "running",
     rows: job.rows,
-    processed_rows: Math.min(job.rows, done * CHUNK_ROWS),
+    processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
     expires_at: new Date(Date.parse(job.created_at) + RETENTION_DAYS * 86_400_000).toISOString(),
   };
@@ -194,12 +221,54 @@ const resultValues = (answer: Answer | null): (string | number | null)[] => {
   ];
 };
 
-/** 1 つの塊を正引きし、結果の CSV の塊を R2 に置く。同じ塊を 2 回処理しても同じ結果を置く */
-export const processChunk = async (env: JobEnv, { id, chunk }: JobMessage): Promise<void> => {
-  const job = await loadJob(env, id);
-  const input = await env.JOBS.get(inputKey(id, chunk));
-  if (!job || !input) return;
+/** 照合できなかった行の結果の列 */
+const ERROR_VALUES = [null, "error", null, null, null, null, null, null];
+
+/** 列の数を見出しにそろえる (足りない列は空、多い列は捨てる) */
+const inputValues = (job: Job, row: readonly string[]) => job.header.map((_, j) => row[j] ?? "");
+
+/** チャンクの入力の行 */
+const chunkRows = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number, chunk: number) => {
+  const input = await env.JOBS.get(inputKey(job.id, segment));
+  if (!input) return null;
   const rows = (await input.json()) as string[][];
+  return rows.slice(chunk * CHUNK_ROWS, (chunk + 1) * CHUNK_ROWS);
+};
+
+/** セグメントのメッセージを、チャンクのメッセージに展開してキューに積む */
+const expandSegment = async (env: JobEnv, job: Job, segment: number): Promise<void> => {
+  await env.JOB_QUEUE.sendBatch(
+    Array.from({ length: chunksOf(job, segment) }, (_, chunk) => ({
+      body: { kind: "chunk" as const, id: job.id, segment, chunk },
+    })),
+  );
+};
+
+/**
+ * セグメントのチャンクの結果がそろっていれば、順に連結して結果のセグメントを置く。
+ * 最後の 2 つのチャンクが同時に終わって 2 回置いても、中身は同じ
+ */
+const completeSegment = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number) => {
+  const chunks = chunksOf(job, segment);
+  if ((await listKeys(env, chunkPrefix(job.id, segment))).length < chunks) return;
+  const parts = await Promise.all(
+    Array.from({ length: chunks }, async (_, chunk) => {
+      const object = await env.JOBS.get(chunkKey(job.id, segment, chunk));
+      if (!object) throw new Error(`missing chunk ${segment}/${chunk}`);
+      return object.text();
+    }),
+  );
+  await env.JOBS.put(resultKey(job.id, segment), parts.join(""));
+};
+
+/** 1 つのチャンクを正引きし、結果のチャンクを R2 に置く。同じチャンクを 2 回処理しても同じ結果を置く */
+export const processChunk = async (
+  env: JobEnv,
+  { id, segment, chunk }: { id: string; segment: number; chunk: number },
+): Promise<void> => {
+  const job = await loadJob(env, id);
+  const rows = job && (await chunkRows(env, job, segment, chunk));
+  if (!job || !rows) return;
   const nameAt = job.header.indexOf(job.name_column);
   const addressAt = job.address_column === null ? -1 : job.header.indexOf(job.address_column);
   const inputs = rows.map((row) => {
@@ -216,73 +285,74 @@ export const processChunk = async (env: JobEnv, { id, chunk }: JobMessage): Prom
   const valid = inputs.flatMap((input) => (input ? [input] : []));
   const answers = await forwardMany(read, await loadCities(read), valid);
   let next = 0;
-  const lines = rows.map((row, i) => {
-    const answer = inputs[i] ? answers[next++] : null;
-    // 列の数を見出しにそろえる (足りない列は空、多い列は捨てる)
-    const values = job.header.map((_, j) => row[j] ?? "");
-    return csvLine([...values, ...resultValues(answer)]);
-  });
-  await env.JOBS.put(outputKey(id, chunk), lines.join(""), {
-    httpMetadata: { contentType: "text/csv; charset=utf-8" },
-  });
-};
-
-/** 何度処理しても失敗した塊は、行ごとに status を error にして置く (ジョブを終わらせるため) */
-export const failChunk = async (
-  env: Pick<JobEnv, "JOBS">,
-  { id, chunk }: JobMessage,
-): Promise<void> => {
-  const job = await loadJob(env, id);
-  const input = await env.JOBS.get(inputKey(id, chunk));
-  if (!job || !input) return;
-  const rows = (await input.json()) as string[][];
-  const lines = rows.map((row) =>
-    csvLine([
-      ...job.header.map((_, j) => row[j] ?? ""),
-      null,
-      "error",
-      null,
-      null,
-      null,
-      null,
-      null,
-      null,
-    ]),
+  const lines = rows.map((row, i) =>
+    csvLine([...inputValues(job, row), ...resultValues(inputs[i] ? answers[next++] : null)]),
   );
-  await env.JOBS.put(outputKey(id, chunk), lines.join(""));
+  await env.JOBS.put(chunkKey(id, segment, chunk), lines.join(""));
+  await completeSegment(env, job, segment);
 };
 
-/** キューの 1 回の処理の試行回数の上限。wrangler.jsonc の max_retries + 1 */
-const MAX_ATTEMPTS = 4;
+/**
+ * dead letter のキューに移ったメッセージの行を、status を error にして置く (ジョブを終わらせるため)。
+ * セグメントのメッセージは、そのセグメントの全部の行を error にする
+ */
+export const failMessage = async (
+  env: Pick<JobEnv, "JOBS">,
+  message: JobMessage,
+): Promise<void> => {
+  const job = await loadJob(env, message.id);
+  if (!job) return;
+  const chunks =
+    message.kind === "chunk"
+      ? [message.chunk]
+      : Array.from({ length: chunksOf(job, message.segment) }, (_, chunk) => chunk);
+  for (const chunk of chunks) {
+    const key = chunkKey(job.id, message.segment, chunk);
+    // 先に正引きを終えたチャンクの結果は残す
+    if (message.kind === "segment" && (await env.JOBS.head(key))) continue;
+    const rows = (await chunkRows(env, job, message.segment, chunk)) ?? [];
+    await env.JOBS.put(
+      key,
+      rows.map((row) => csvLine([...inputValues(job, row), ...ERROR_VALUES])).join(""),
+    );
+  }
+  await completeSegment(env, job, message.segment);
+};
 
-/** キューの consumer。失敗した塊はやり直し、試行回数を使い切ったら error の行にする */
+/**
+ * キューの consumer。セグメントはチャンクに展開し、チャンクは正引きする。失敗したメッセージはやり直し、
+ * 試行回数 (wrangler.jsonc の max_retries) を使い切ると dead letter のキューに移る。
+ * dead letter のキューの consumer は、その行を error にする
+ */
 export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv): Promise<void> => {
   for (const message of batch.messages) {
     try {
-      await processChunk(env, message.body);
+      const body = message.body;
+      if (batch.queue === DEAD_LETTER_QUEUE) await failMessage(env, body);
+      else if (body.kind === "segment") {
+        const job = await loadJob(env, body.id);
+        if (job) await expandSegment(env, job, body.segment);
+      } else await processChunk(env, body);
       message.ack();
     } catch (e) {
       console.error(e);
-      if (message.attempts >= MAX_ATTEMPTS) {
-        await failChunk(env, message.body);
-        message.ack();
-      } else message.retry();
+      message.retry();
     }
   }
 };
 
-/** 結果の CSV。見出しのあとに塊を順につなぐ。Excel で開けるよう先頭に BOM を付ける */
+/** 結果の CSV。見出しのあとに結果のセグメントを順に連結する。Excel で開けるよう先頭に BOM を付ける */
 export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStream<Uint8Array> => {
   const encoder = new TextEncoder();
-  let chunk = -1;
+  let segment = -1;
   return new ReadableStream({
     async pull(controller) {
-      if (chunk < 0) {
-        controller.enqueue(encoder.encode(`﻿${csvLine([...job.header, ...RESULT_COLUMNS])}`));
-      } else if (chunk < job.chunks) {
-        const object = await env.JOBS.get(outputKey(job.id, chunk));
+      if (segment < 0) {
+        controller.enqueue(encoder.encode(`\uFEFF${csvLine([...job.header, ...RESULT_COLUMNS])}`));
+      } else if (segment < job.segments) {
+        const object = await env.JOBS.get(resultKey(job.id, segment));
         if (!object) {
-          controller.error(new Error(`missing chunk ${chunk}`));
+          controller.error(new Error(`missing segment ${segment}`));
           return;
         }
         controller.enqueue(new Uint8Array(await object.arrayBuffer()));
@@ -290,7 +360,7 @@ export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStrea
         controller.close();
         return;
       }
-      chunk += 1;
+      segment += 1;
     },
   });
 };

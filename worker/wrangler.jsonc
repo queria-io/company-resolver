@@ -18,7 +18,16 @@
   // 大きな CSV の照合の塊 (100 行ずつ)。同じ Worker の queue で 1 つずつ処理する
   "queues": {
     "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs" }],
-    "consumers": [{ "queue": "company-resolver-jobs", "max_batch_size": 1, "max_retries": 3 }],
+    "consumers": [
+      // 3 回失敗したメッセージは dead letter のキューに移り、その consumer が行を error にする (src/jobs.ts)
+      {
+        "queue": "company-resolver-jobs",
+        "max_batch_size": 1,
+        "max_retries": 3,
+        "dead_letter_queue": "company-resolver-jobs-dlq",
+      },
+      { "queue": "company-resolver-jobs-dlq", "max_batch_size": 1, "max_retries": 3 },
+    ],
   },
   "vars": {
     // 逆引きの索引の置き場。Queria の company_resolver データセット (FDL のリポジトリ) のプレフィックス。

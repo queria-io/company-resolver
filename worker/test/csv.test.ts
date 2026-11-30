@@ -23,7 +23,7 @@ describe("parseCsv", () => {
     ]);
   });
 
-  it("塊の境目が値や CRLF の途中でも同じ行になる", async () => {
+  it("分割の境目が値や CRLF の途中でも同じ行になる", async () => {
     expect(await rows("na", "me\r", '\n"x', '""', 'y"', ",z")).toEqual([["name"], ['x"y', "z"]]);
   });
 });

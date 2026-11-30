@@ -33,7 +33,7 @@ export type Env = {
   BATCH_LIMITER?: RateLimit;
   /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
   JOBS: R2Bucket;
-  /** 大きな CSV の照合の塊を積むキュー */
+  /** 大きな CSV の照合のセグメントとチャンクを積むキュー */
   JOB_QUEUE: Queue<JobMessage>;
   /** IP ごとの、ジョブを作る回数の上限。テストでは無い */
   JOB_LIMITER?: RateLimit;

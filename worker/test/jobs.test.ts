@@ -2,19 +2,43 @@ import { createExecutionContext, env, getQueueResult, createMessageBatch } from 
 import { describe, expect, it } from "vitest";
 
 import worker, { app } from "../src/index";
-import { type JobMessage, type JobStatus, processChunk } from "../src/jobs";
+import {
+  CHUNK_ROWS,
+  type JobMessage,
+  type JobStatus,
+  SEGMENT_ROWS,
+  processChunk,
+} from "../src/jobs";
 
 const post = (csv: string, query = "") =>
   app.request(`/v1/jobs${query}`, { method: "POST", body: csv }, env);
 
-/** ジョブを作り、塊をすべて処理する (キューの配達を待たずに、同じ処理をテストから呼ぶ) */
+/** ジョブのチャンクをすべて処理する (キューの配達を待たずに、同じ処理をテストから呼ぶ) */
+const processAll = async (job: JobStatus) => {
+  for (let segment = 0; segment * SEGMENT_ROWS < job.rows; segment++) {
+    const rows = Math.min(SEGMENT_ROWS, job.rows - segment * SEGMENT_ROWS);
+    for (let chunk = 0; chunk * CHUNK_ROWS < rows; chunk++) {
+      await processChunk(env, { id: job.id, segment, chunk });
+    }
+  }
+};
+
+/** ジョブを作り、チャンクをすべて処理する */
 const run = async (csv: string, query = "") => {
   const res = await post(csv, query);
   expect(res.status).toBe(202);
   const job = (await res.json()) as JobStatus;
-  const chunks = Math.ceil(job.rows / 100);
-  for (let chunk = 0; chunk < chunks; chunk++) await processChunk(env, { id: job.id, chunk });
+  await processAll(job);
   return job;
+};
+
+const consume = async (queue: string, body: JobMessage) => {
+  const batch = createMessageBatch<JobMessage>(queue, [
+    { id: "m1", timestamp: new Date(), attempts: 1, body },
+  ]);
+  const ctx = createExecutionContext();
+  await worker.queue(batch, env);
+  return getQueueResult(batch, ctx);
 };
 
 const status = async (id: string) =>
@@ -52,7 +76,7 @@ describe("/v1/jobs", () => {
     );
     expect(res.status).toBe(202);
     const job = (await res.json()) as JobStatus;
-    await processChunk(env, { id: job.id, chunk: 0 });
+    await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
     expect(text).toContain("株式会社クエリア,広島県府中市,1000000000003,matched");
   });
@@ -64,15 +88,53 @@ describe("/v1/jobs", () => {
     expect((await app.request(`/v1/jobs/${job.id}/result`, {}, env)).status).toBe(409);
   });
 
-  it("キューの consumer が塊を処理する", async () => {
+  it("キューの consumer がセグメントをチャンクに展開し、チャンクを処理する", async () => {
     const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
-    const batch = createMessageBatch<JobMessage>("company-resolver-jobs", [
-      { id: "m1", timestamp: new Date(), attempts: 1, body: { id: job.id, chunk: 0 } },
-    ]);
-    const ctx = createExecutionContext();
-    await worker.queue(batch, env);
-    expect((await getQueueResult(batch, ctx)).explicitAcks).toEqual(["m1"]);
+    const expanded = await consume("company-resolver-jobs", {
+      kind: "segment",
+      id: job.id,
+      segment: 0,
+    });
+    expect(expanded.explicitAcks).toEqual(["m1"]);
+    expect((await status(job.id)).status).toBe("running");
+    const processed = await consume("company-resolver-jobs", {
+      kind: "chunk",
+      id: job.id,
+      segment: 0,
+      chunk: 0,
+    });
+    expect(processed.explicitAcks).toEqual(["m1"]);
     expect((await status(job.id)).status).toBe("done");
+  });
+
+  it("2 つ以上のセグメントの結果を順に連結する", async () => {
+    const names = Array.from({ length: SEGMENT_ROWS + 1 }, (_, i) =>
+      i === SEGMENT_ROWS ? "クエリア商事株式会社" : "",
+    );
+    const job = await run(`name\n${names.join("\n")}\n`);
+    expect(job.rows).toBe(SEGMENT_ROWS + 1);
+    expect(await status(job.id)).toMatchObject({
+      status: "done",
+      processed_rows: SEGMENT_ROWS + 1,
+    });
+    const lines = (await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text()).split(
+      "\r\n",
+    );
+    expect(lines).toHaveLength(SEGMENT_ROWS + 3);
+    expect(lines[SEGMENT_ROWS + 1]).toContain("クエリア商事株式会社,1000000000004,matched");
+  });
+
+  it("dead letter のキューに移ったメッセージの行は error にしてジョブを終わらせる", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    const result = await consume("company-resolver-jobs-dlq", {
+      kind: "segment",
+      id: job.id,
+      segment: 0,
+    });
+    expect(result.explicitAcks).toEqual(["m1"]);
+    expect((await status(job.id)).status).toBe("done");
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,");
   });
 
   it("見出しに名前の列が無い・行が無いなどは 400、無いジョブは 404", async () => {

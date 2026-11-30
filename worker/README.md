@@ -33,7 +33,7 @@ GET  /v1/jobs/{id}          # status（running / done）・rows・processed_rows
 GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を追加した CSV（UTF-8、BOM 付き）
 ```
 
-結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空か 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 100 行ずつのチャンクに分割してキュー（`JOB_QUEUE`）に積み、同じ Worker の `queue` が 1 チャンクずつ正引きする（`src/jobs.ts`）。
+結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空か 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行ずつのセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く（`src/jobs.ts`）。
 
 `/v1/*` は IP ごとに 1 分 300 回まで（`wrangler.jsonc` の `ratelimits`）。
 
@@ -79,3 +79,12 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 Cloudflare の Workers Builds が、`main` に入った変更を、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから `npx wrangler deploy` で本番（`queria-company-resolver`）にデプロイする。PR をマージすると本番に出る。`main` 以外のブランチへの push は `npx wrangler versions upload` で、本番に出さないバージョン（プレビューの URL）だけを作る。どちらもルートは `worker/`。
 
 データセットの main が進んだとき（毎月の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが Workers Builds の deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、main をビルドし直してデプロイする。
+
+`/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。入力と結果は R2 のライフサイクルの規則で 7 日後に消す（`src/jobs.ts` の `RETENTION_DAYS` と同じ日数）。
+
+```bash
+npx wrangler r2 bucket create queria-company-resolver-jobs
+npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs expire-jobs jobs/ --expire-days 7
+npx wrangler queues create company-resolver-jobs
+npx wrangler queues create company-resolver-jobs-dlq
+```
