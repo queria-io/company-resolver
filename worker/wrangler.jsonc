@@ -9,9 +9,7 @@
   "routes": [{ "pattern": "company-resolver.queria.io", "custom_domain": true }],
   // 正引きの索引 (pnpm build:data で public/data/ に置く)。Worker が ASSETS から読む。外からは返さない
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
-  // 逆引きの索引 (Parquet) の置き場
   "r2_buckets": [
-    { "binding": "DATA", "bucket_name": "queria" },
     // 大きな CSV の照合 (/v1/jobs) の入力と結果。ライフサイクルの規則で 7 日後に消す (src/jobs.ts の RETENTION_DAYS)
     { "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs" },
   ],
@@ -30,10 +28,12 @@
       { "queue": "company-resolver-jobs-dlq", "max_batch_size": 1, "max_retries": 100 },
     ],
   },
+  // 逆引きの索引 (Parquet) は data.queria.io のデータセット queria/company_resolver を、Queria の API トークン
+  // (secret の QUERIA_TOKEN) を付けて data-gateway へのサービスバインディングで読む。refs/heads/main が指すバージョンを読む (src/source.ts)
+  "services": [{ "binding": "GATEWAY", "service": "queria-data-gateway" }],
   "vars": {
-    // 逆引きの索引の置き場。Queria の company_resolver データセット (FDL のリポジトリ) のプレフィックス。
-    // refs/heads/main が指すバージョンを読む (src/source.ts)
-    "DATA_SOURCE": "903e9c75-6563-45c6-a3dd-0accc63e4d45/",
+    "DATA_URL": "https://data.queria.io/",
+    "DATA_SOURCE": "datasets/queria/company_resolver/",
   },
   // IP ごとの回数の上限 (src/index.ts)。費用を守るためのもので、ふつうの使い方では当たらない高さ
   "ratelimits": [
