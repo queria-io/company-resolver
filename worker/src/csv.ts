@@ -1,6 +1,12 @@
 // CSV (RFC 4180) の読み書き。大きなファイルを丸ごとメモリに載せないよう、読みは文字列の塊を順に受けて行を返す
 
-/** 塊に分かれた CSV の文字列から行を順に返す。引用符の中の区切り・改行・二重の引用符を扱い、先頭の BOM を除く */
+/** CSV の形の誤り (閉じていない引用符など) */
+export class CsvError extends Error {}
+
+/**
+ * 塊に分かれた CSV の文字列から行を順に返す。引用符の中の区切り・改行・二重の引用符を扱い、先頭の BOM を除く。
+ * 引用符が閉じないまま終わったときは CsvError を投げる (残りの全体を 1 つの値として読まない)
+ */
 export async function* parseCsv(chunks: AsyncIterable<string>): AsyncGenerator<string[]> {
   let field = "";
   let row: string[] = [];
@@ -45,6 +51,7 @@ export async function* parseCsv(chunks: AsyncIterable<string>): AsyncGenerator<s
       } else field += c;
     }
   }
+  if (quoted && !quoteSeen) throw new CsvError("CSV の引用符が閉じていません");
   if (field !== "" || row.length > 0 || quoted) {
     row.push(field);
     yield row;

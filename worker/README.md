@@ -25,15 +25,15 @@ GET /v1/reverse?corporate_number=1180301018771
 
 ヘッダーの `X-R2-Reads`・`X-R2-Bytes` は、その問い合わせで R2 から読んだ回数とバイト数。
 
-大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで）を渡すと、ジョブの ID と進み具合を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`）。
+大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで）を渡すと、ジョブの ID と進捗を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`）。
 
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
 GET  /v1/jobs/{id}          # status（running / done）・rows・processed_rows・expires_at
-GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を足した CSV（UTF-8、BOM 付き）
+GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を追加した CSV（UTF-8、BOM 付き）
 ```
 
-結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空か 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 100 行ずつの塊にしてキュー（`JOB_QUEUE`）に積み、同じ Worker の `queue` が 1 塊ずつ正引きする（`src/jobs.ts`）。
+結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空か 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 100 行ずつのチャンクに分割してキュー（`JOB_QUEUE`）に積み、同じ Worker の `queue` が 1 チャンクずつ正引きする（`src/jobs.ts`）。
 
 `/v1/*` は IP ごとに 1 分 300 回まで（`wrangler.jsonc` の `ratelimits`）。
 

@@ -84,4 +84,34 @@ describe("/v1/jobs", () => {
     ).toBe(404);
     expect((await app.request("/v1/jobs/abc", {}, env)).status).toBe(404);
   });
+
+  it("閉じていない引用符と、content-length の無い大きすぎる本文は 400", async () => {
+    expect((await post('name\n"株式会社クエリア\nx\n')).status).toBe(400);
+    const big = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("name\n"));
+        const block = new TextEncoder().encode(`${"あ".repeat(1_000_000)}\n`);
+        for (let i = 0; i < 18; i++) controller.enqueue(block);
+        controller.close();
+      },
+    });
+    const res = await app.request(
+      "/v1/jobs",
+      { method: "POST", body: big, duplex: "half" } as RequestInit,
+      env,
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("列が 1 つの CSV では空の行も invalid の行として結果に残す", async () => {
+    const job = await run("name\n株式会社クエリア\n\nクエリア商事株式会社\n");
+    expect(job.rows).toBe(3);
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(
+      text
+        .split("\r\n")
+        .slice(1, 4)
+        .map((l) => l.split(",")[2]),
+    ).toEqual(["ambiguous", "invalid", "matched"]);
+  });
 });

@@ -14,6 +14,7 @@ import {
   type JobMessage,
   jobStatus,
   loadJob,
+  MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
   resultStream,
 } from "./jobs";
 import { isCorporateNumber, reverse } from "./reverse";
@@ -187,9 +188,6 @@ app.get("/v1/forward/batch", async (c) => {
     names.map((name, i) => ({ name, address: addresses?.[i], limit })),
   );
 });
-
-/** /v1/jobs に渡せる CSV の大きさの上限 */
-const MAX_JOB_BODY_BYTES = 50 * 1024 * 1024;
 
 // 大きな CSV を非同期に照合する。本文に CSV (見出しの行が必要) を渡す。name_column (既定 name) が企業名、
 // address_column (既定 address、無ければ住所なし) が住所の列。encoding は utf-8 (既定) か shift_jis

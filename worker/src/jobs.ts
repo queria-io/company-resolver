@@ -1,11 +1,13 @@
 // 大きな CSV の照合 (/v1/jobs)。受け取った CSV を CHUNK_ROWS 行ずつ R2 に置いてキューに積み、キューの consumer が
 // 1 塊ずつ正引きして結果の CSV の塊を R2 に置く。進み具合は結果の塊の数で数え、結果は塊を順につないで返す
 import { type AssetLog, assetFiles, rowReader } from "./assets";
-import { csvLine, parseCsv } from "./csv";
+import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
 
 /** 1 回のジョブの行数の上限 */
 export const MAX_ROWS = 100_000;
+/** 1 回のジョブの CSV の大きさの上限。content-length の無い本文 (chunked) も読みながら数える */
+export const MAX_BODY_BYTES = 50 * 1024 * 1024;
 /** 1 つの塊の行数。キューの 1 回の処理で正引きする数 */
 export const CHUNK_ROWS = 100;
 /** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す */
@@ -49,10 +51,17 @@ const outputKey = (id: string, chunk: number) => `${outputPrefix(id)}${chunk}.cs
 export const isJobId = (s: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 
-/** ReadableStream<Uint8Array> を文字列の塊にする */
+/** ReadableStream<Uint8Array> を文字列の塊にする。MAX_BODY_BYTES を超えたら CsvError を投げる */
 async function* decode(body: ReadableStream<Uint8Array>, encoding: string): AsyncGenerator<string> {
   const decoder = new TextDecoder(encoding);
-  for await (const bytes of body) yield decoder.decode(bytes, { stream: true });
+  let total = 0;
+  for await (const bytes of body) {
+    total += bytes.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      throw new CsvError(`CSV は ${MAX_BODY_BYTES / 1024 / 1024} MB までです`);
+    }
+    yield decoder.decode(bytes, { stream: true });
+  }
   yield decoder.decode();
 }
 
@@ -63,6 +72,19 @@ export type CreateOptions = { encoding: string; nameColumn: string; addressColum
  * CSV を読み、CHUNK_ROWS 行ずつ R2 に置いてキューに積む。誤りがあれば文言を返す (R2 に置いた塊は保持期間で消える)
  */
 export const createJob = async (
+  env: JobEnv,
+  body: ReadableStream<Uint8Array>,
+  options: CreateOptions,
+): Promise<Job | string> => {
+  try {
+    return await readJob(env, body, options);
+  } catch (e) {
+    if (e instanceof CsvError) return e.message;
+    throw e;
+  }
+};
+
+const readJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
   { encoding, nameColumn, addressColumn }: CreateOptions,
@@ -87,8 +109,8 @@ export const createJob = async (
     chunk = [];
   };
   for await (const row of rows) {
-    // 空の行 (末尾の改行など) は数えない
-    if (row.length === 1 && row[0] === "") continue;
+    // 空の行 (末尾の改行など) は数えない。列が 1 つの CSV では空の行も企業名が空の行として残す (結果の行を入力とそろえる)
+    if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
     if (count > MAX_ROWS) return `1 回のジョブは ${MAX_ROWS} 行までです`;
     chunk.push(row);
@@ -217,7 +239,14 @@ export const failChunk = async (
   const lines = rows.map((row) =>
     csvLine([
       ...job.header.map((_, j) => row[j] ?? ""),
-      ...[null, "error", null, null, null, null, null, null],
+      null,
+      "error",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
     ]),
   );
   await env.JOBS.put(outputKey(id, chunk), lines.join(""));
