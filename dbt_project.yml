@@ -23,6 +23,12 @@ vars:
   # 出現する法人がこれを超える bigram を共通の bigram とする。全国で読む行の上限と同じ値
   forward_national_rows: 10000
   forward_city_buckets: 64
+  # 候補の検索 (/v1/autocomplete)。前方一致する法人がこれを超える接頭辞は、上位の候補を前もって並べる
+  autocomplete_leaf_companies: 256
+  # 前もって並べる候補の数。worker/src/autocomplete.ts の MAX_LIMIT と同じ値
+  autocomplete_top: 20
+  # 前もって並べる接頭辞の長さの上限
+  autocomplete_prefix_length: 24
 
 models:
   company_resolver:

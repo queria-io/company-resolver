@@ -37,6 +37,22 @@ const TABLES = [
     order: "common_id, bucket, lg_code, corporate_number",
   },
   { name: "city", by: [], order: "lg_code" },
+  // 候補の検索 (src/autocomplete.ts)。表の無いバージョンでは置かず、Worker は候補を返さない
+  { name: "autocomplete_dense", by: [], order: "prefix", optional: true },
+  {
+    name: "autocomplete_top",
+    shard: { key: "prefix", n: 1024 },
+    by: ["shard"],
+    order: "shard, prefix, rank",
+    optional: true,
+  },
+  {
+    name: "autocomplete_leaf",
+    shard: { key: "leaf", n: 8192 },
+    by: ["shard"],
+    order: "shard, leaf, length(key), kind = 'furigana', corporate_number",
+    optional: true,
+  },
   // 規則 prefix_owner の機関の側に使う。表の無いバージョンでは置かず、Worker は機関を先頭の持ち主にしない
   { name: "public_body", by: [], order: "corporate_number", optional: true },
 ];

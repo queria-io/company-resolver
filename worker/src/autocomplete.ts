@@ -1,0 +1,143 @@
+// 商号の途中までの入力から、前方一致する法人の候補を返す。索引は models/forward/mart/autocomplete_*.sql の dbt のモデルを
+// 静的アセットに置いたもの。入力が法人の多い接頭辞 (autocomplete_dense) なら前もって並べた上位の候補 (autocomplete_top) を、
+// そうでなければその接頭辞の行 (autocomplete_leaf) を 1 つのファイルから読んで並べる。
+// 前方一致する法人が limit に足りなければ、正引きの近い商号の候補 (誤字・途中の一致・旧商号) で埋める
+// (候補を出すことを、出した候補の正しさより優先する)
+import { type RowReader } from "./assets";
+import { type City, forward } from "./forward";
+import { kanaKey, shardOf } from "./normalize";
+
+/** 返す候補の数の上限。dbt_project.yml の autocomplete_top と同じ値 */
+export const MAX_LIMIT = 20;
+/** 索引のファイルの分け方。scripts/build-data.mjs の TABLES と同じ値にする */
+const TOP_SHARDS = 1024;
+const LEAF_SHARDS = 8192;
+
+type Kind = "name" | "furigana";
+type Row = {
+  key: string;
+  kind: Kind;
+  corporate_number: string;
+  name: string;
+  furigana: string | null;
+  lg_code: string | null;
+  street_number: string | null;
+};
+
+export type Suggestion = {
+  corporate_number: string;
+  name: string;
+  /** 正引きで埋めた候補は null */
+  furigana: string | null;
+  prefecture: string | null;
+  city: string | null;
+  /** 正引きで埋めた候補は null */
+  street_number: string | null;
+  lg_code: string | null;
+  /** 旧商号と照合した候補の、その旧商号 (正引きで埋めた候補だけ) */
+  former_name?: string;
+  /**
+   * 前方一致した候補は、商号かフリガナのどちらと、入力が全体で一致したか (exact)、先頭で一致したか (prefix)。
+   * 正引きで埋めた候補は、正引きの evidence.name の値 (DESIGN.md)
+   */
+  evidence: { name: string } | { furigana: "exact" | "prefix" };
+};
+
+let cachedDense: Promise<Set<string>> | null = null;
+
+/**
+ * 法人の多い接頭辞 (約 1 万個)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
+ * 失敗したときは覚えない (次の問い合わせで読み直す)
+ */
+const loadDense = (read: RowReader): Promise<Set<string>> => {
+  if (cachedDense) return cachedDense;
+  const dense = read<{ prefix: string }>("data/autocomplete_dense.parquet").then(
+    (rows) => new Set(rows.map((r) => r.prefix)),
+  );
+  cachedDense = dense;
+  dense.catch(() => {
+    if (cachedDense === dense) cachedDense = null;
+  });
+  return dense;
+};
+
+/** 同じ順に並べる比較 (autocomplete_top・autocomplete_leaf の並びと同じ): 文字列の短い順、商号が先、法人番号の順 */
+const byRank = (a: Row, b: Row) =>
+  Array.from(a.key).length - Array.from(b.key).length ||
+  Number(a.kind === "furigana") - Number(b.kind === "furigana") ||
+  a.corporate_number.localeCompare(b.corporate_number);
+
+/** 入力で始まる行を並べ、1 社 1 行にする (最も前に並ぶ行を残す) */
+const rankLeaf = (rows: readonly Row[], key: string): Row[] => {
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => r.key.startsWith(key))
+    .toSorted(byRank)
+    .filter((r) => !seen.has(r.corporate_number) && seen.add(r.corporate_number));
+};
+
+/** 入力の文字列 key が始まる、autocomplete_dense に無い最も短い接頭辞 (autocomplete_leaf の leaf) */
+const leafOf = (key: string, dense: ReadonlySet<string>): string => {
+  const chars = Array.from(key);
+  const length = chars.findIndex((_, i) => !dense.has(chars.slice(0, i + 1).join("")));
+  return chars.slice(0, length < 0 ? chars.length : length + 1).join("");
+};
+
+export const autocomplete = async (
+  read: RowReader,
+  cities: readonly City[],
+  name: string,
+  limit: number,
+): Promise<Suggestion[]> => {
+  const key = kanaKey(name);
+  if (key === "") return [];
+  const dense = await loadDense(read);
+  const rows = dense.has(key)
+    ? (
+        await read<Row & { prefix: string }>(
+          `data/autocomplete_top/${shardOf(key, TOP_SHARDS)}.parquet`,
+        )
+      ).filter((r) => r.prefix === key)
+    : await (async () => {
+        const leaf = leafOf(key, dense);
+        const all = await read<Row & { leaf: string }>(
+          `data/autocomplete_leaf/${shardOf(leaf, LEAF_SHARDS)}.parquet`,
+        );
+        return rankLeaf(
+          all.filter((r) => r.leaf === leaf),
+          key,
+        );
+      })();
+  const cityOf = new Map(cities.map((c) => [c.lg_code, c]));
+  const prefixed = rows.slice(0, limit).map((r): Suggestion => {
+    const city = r.lg_code ? cityOf.get(r.lg_code) : undefined;
+    const match = r.key === key ? "exact" : "prefix";
+    return {
+      corporate_number: r.corporate_number,
+      name: r.name,
+      furigana: r.furigana ?? null,
+      prefecture: city?.prefecture_name ?? null,
+      city: city?.city_name ?? null,
+      street_number: r.street_number ?? null,
+      lg_code: r.lg_code ?? null,
+      evidence: r.kind === "name" ? { name: match } : { furigana: match },
+    };
+  });
+  if (prefixed.length >= limit) return prefixed;
+  const seen = new Set(prefixed.map((s) => s.corporate_number));
+  const { candidates } = await forward(read, cities, { name, limit });
+  const filled = candidates
+    .filter((c) => !seen.has(c.corporate_number))
+    .map((c): Suggestion => ({
+      corporate_number: c.corporate_number,
+      name: c.name,
+      furigana: null,
+      prefecture: c.prefecture,
+      city: c.city,
+      street_number: null,
+      lg_code: c.lg_code,
+      ...(c.former_name ? { former_name: c.former_name } : {}),
+      evidence: { name: c.evidence.name },
+    }));
+  return [...prefixed, ...filled].slice(0, limit);
+};

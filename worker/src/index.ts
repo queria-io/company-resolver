@@ -1,4 +1,5 @@
-// 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を返す。照合の規則は DESIGN.md
+// 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
+// 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
 import { cacheApiFooterCache } from "@queria-io/fdl-js";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -6,6 +7,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 
 import { type AssetLog, assetFiles, loadVersion, rowReader } from "./assets";
+import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
 import { forward, forwardMany, type Input, loadCities } from "./forward";
 import {
   consumeJobs,
@@ -69,6 +71,7 @@ const answerHead: MiddlewareHandler = async (c, next) =>
   c.req.raw.method === "HEAD" ? c.body(null, 200, { "content-type": "application/json" }) : next();
 app.use("/v1/forward", answerHead);
 app.use("/v1/forward/batch", answerHead);
+app.use("/v1/autocomplete", answerHead);
 
 // 鍵は呼んだ元の IP。上限は Cloudflare の拠点ごとに数えるので目安
 app.use("/v1/*", async (c, next) => {
@@ -123,6 +126,20 @@ app.get("/v1/forward", async (c) => {
   const answer = await forward(read, await loadCities(read), input);
   await assetHeaders(c, log, version);
   return c.json(answer);
+});
+
+// 入力の途中から前方一致する法人の候補。name は商号の途中まで (平仮名・片仮名のフリガナも引ける)、limit は 1〜20 (既定 10)
+app.get("/v1/autocomplete", async (c) => {
+  const name = c.req.query("name")?.trim() ?? "";
+  if (name === "") return c.json({ error: "name は必須です" }, 400);
+  if (Array.from(name).length > MAX_NAME_LENGTH) {
+    return c.json({ error: `name は ${MAX_NAME_LENGTH} 文字以内にしてください` }, 400);
+  }
+  const limit = Math.min(MAX_SUGGESTIONS, Math.max(1, Number(c.req.query("limit") ?? 10) || 10));
+  const { read, log, version } = assets(c.env.ASSETS);
+  const candidates = await autocomplete(read, await loadCities(read), name, limit);
+  await assetHeaders(c, log, version);
+  return c.json({ candidates });
 });
 
 /** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */

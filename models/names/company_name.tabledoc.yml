@@ -1,7 +1,7 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
 title: 法人の商号（正規化済み）
 description: |-
-  現存する法人の商号を NFKC で正規化したものと、本店所在地の市区町村です。正引きの索引の元になります。
+  現存する法人の商号とフリガナを NFKC で正規化したものと、本店所在地の市区町村です。正引きと候補の検索の索引の元になります。
 topics:
   - 法人番号
 sources: [houjin-bangou]
@@ -19,3 +19,8 @@ columns:
   - name: lg_code
     title: 全国地方公共団体コード
     description: "6 桁（検査数字あり）"
+  - name: furigana
+    title: フリガナ
+    description: "NFKC で正規化したフリガナ。法人番号公表サイトに無い法人は NULL"
+  - name: street_number
+    title: 丁目番地等

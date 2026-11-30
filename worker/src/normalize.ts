@@ -31,6 +31,16 @@ const largeKana = (s: string): string =>
 export const coreName = (name: string): string =>
   largeKana(name.replace(LEGAL_FORM_PATTERN, "").replace(SEPARATORS, "").toUpperCase());
 
+/**
+ * 候補の検索 (/v1/autocomplete) の文字列: 商号の本体の平仮名を片仮名にする (macros/normalize.sql の kana_key)。
+ * 平仮名の入力でも、片仮名の商号とフリガナを引けるようにする
+ */
+export const kanaKey = (name: string): string =>
+  Array.from(coreName(nfkc(name)), (c) => {
+    const code = c.codePointAt(0) ?? 0;
+    return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : c;
+  }).join("");
+
 /** 文字 bigram (重複を除く)。1 文字の商号はその 1 文字 */
 export const bigrams = (core: string): string[] => {
   const chars = Array.from(core);

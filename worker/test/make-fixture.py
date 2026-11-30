@@ -48,6 +48,8 @@ COMPANIES = [
     # 先頭が別の会社の商号と一致する会社 (子会社)
     ("1000000000016", "茨城県交通サービス株式会社", "茨城県", "水戸市", "082015"),
 ]
+# フリガナ。書いていない法人は NULL
+FURIGANA = {"1000000000001": "クエリア", "1000000000004": "クエリアショウジ", "1000000000007": "テストコウギョウ"}
 # 法人種別。書いていない法人は 301 (株式会社)
 KINDS = {"1000000000101": "101", "1000000000201": "201", "1000000000202": "201", "1000000000203": "201",
          "1000000000204": "201"}
@@ -85,8 +87,8 @@ def source(path: Path) -> None:
         CREATE TABLE h.mart_houjin_bangou (corporate_number VARCHAR, name VARCHAR, furigana VARCHAR, kind VARCHAR,
             prefecture_name VARCHAR, city_name VARCHAR, street_number VARCHAR, lg_code VARCHAR, assignment_date DATE)
     """)
-    con.executemany("INSERT INTO h.mart_houjin_bangou VALUES (?, ?, NULL, ?, ?, ?, '1-1', ?, ?)",
-                    [(c[0], c[1], KINDS.get(c[0], "301"), *c[2:], FIRST) for c in COMPANIES])
+    con.executemany("INSERT INTO h.mart_houjin_bangou VALUES (?, ?, ?, ?, ?, ?, '1-1', ?, ?)",
+                    [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), *c[2:], FIRST) for c in COMPANIES])
     con.execute("""
         CREATE TABLE h.mart_houjin_bangou_history (corporate_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
             change_date DATE, name VARCHAR, previous_name VARCHAR, furigana VARCHAR, kind VARCHAR, prefecture_name VARCHAR, city_name VARCHAR,
@@ -146,9 +148,9 @@ def main() -> None:
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
-        # 共通の bigram (posting_common) の経路も試すよう、共通とみなす出現数を小さくする
+        # 共通の bigram (posting_common) と、候補を前もって並べる接頭辞 (autocomplete_top) の経路も試すよう、閾値を小さくする
         subprocess.run(
-            ["dbt", "run", "--quiet", "--vars", '{"forward_national_rows": 2}'], cwd=ROOT, env=env, check=True
+            ["dbt", "run", "--quiet", "--vars", '{"forward_national_rows": 2, "autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
         )
         con = duckdb.connect()
         con.execute(f"ATTACH 'ducklake:sqlite:{tmp}/work.sqlite' AS c (READ_ONLY)")
