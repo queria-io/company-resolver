@@ -1,13 +1,13 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
 title: 法人の状態と変更履歴
 description: |-
-  法人ごとの最新の状態です。登記記録が閉鎖した法人も含み、旧商号と旧所在地を持ちます。
+  法人ごとの最新の状態です。登記記録が閉鎖した法人も含み、旧商号と旧所在地、適格請求書発行事業者の登録を持ちます。
 
   - 旧商号と旧所在地は、法人番号のデータセットの変更履歴にある分だけです。取り込みを始めた時点より前の変更は、一部の法人だけが持ちます
   - shard（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べています
 topics:
   - 法人番号
-sources: [houjin-bangou]
+sources: [houjin-bangou, invoice-kohyo]
 columns:
   - name: shard
     title: ファイルの番号
@@ -46,3 +46,6 @@ columns:
   - name: former_addresses
     title: 旧所在地
     description: "古い順。until はその所在地でなくなった日"
+  - name: invoice
+    title: 適格請求書発行事業者の登録
+    description: "登録番号・状態・登録年月日・失効年月日・取消年月日。status は registered（登録中）・scheduled（登録の日が未到来）・expired（失効）・revoked（取消）で、as_of（配布ファイルの作成日）の時点の状態。登録したことのない法人は NULL"
