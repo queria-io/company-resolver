@@ -3,10 +3,10 @@ title: 法人の多い接頭辞の候補
 description: |-
   法人の多い接頭辞（autocomplete_dense）ごとの、候補の上位 20 社です。
 
-  - 前方一致した文字列の短い順、商号をフリガナより先、法人番号の順に並べます
+  - EDINET の提出者を先に資本金の大きい順、次に前方一致した文字列の短い順、商号をフリガナより先、法人番号の順に並べます
 topics:
   - 法人番号
-sources: [houjin-bangou]
+sources: [houjin-bangou, edinet]
 columns:
   - name: prefix
     title: 接頭辞
@@ -20,6 +20,9 @@ columns:
     description: "name（商号）か furigana（フリガナ）"
   - name: corporate_number
     title: 法人番号
+  - name: edinet_capital
+    title: EDINET の提出者の資本金
+    description: "EDINET コードリストの資本金（単位は EDINET コードリストのまま）。資本金の無い提出者は 0、提出者でない法人は NULL"
   - name: name
     title: 商号
     description: "NFKC で正規化した商号"

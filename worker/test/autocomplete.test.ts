@@ -20,17 +20,17 @@ const suggest = async (name: string, limit?: number) => {
 };
 
 describe("/v1/autocomplete", () => {
-  it("法人の多い接頭辞は、前もって並べた候補を文字列の短い順に返す", async () => {
+  it("法人の多い接頭辞は、前もって並べた候補を EDINET の提出者、文字列の短い順に返す", async () => {
     const { res, body } = await suggest("クエ");
     expect(res.status).toBe(200);
     expect(body.candidates.map((c) => c.name)).toEqual([
+      "クエリア商事株式会社",
       "株式会社クエリア",
       "株式会社クエリア",
       "株式会社クエリア",
       "有限会社クエリア",
-      "クエリア商事株式会社",
     ]);
-    expect(body.candidates[0]).toMatchObject({
+    expect(body.candidates[1]).toMatchObject({
       corporate_number: "1000000000001",
       furigana: "クエリア",
       street_number: "1-1",
@@ -42,14 +42,14 @@ describe("/v1/autocomplete", () => {
   });
 
   it("入力と全体で一致した商号は exact と示す", async () => {
-    const { body } = await suggest("クエリア", 1);
+    const { body } = await suggest("キヤリアバンク", 1);
     expect(body.candidates).toHaveLength(1);
     expect(body.candidates[0].evidence).toEqual({ name: "exact" });
   });
 
-  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を先に返す", async () => {
+  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を、EDINET の提出者を先に返す", async () => {
     const { body } = await suggest("茨城県交通");
-    expect(prefixed(body)).toEqual(["茨城県交通株式会社", "茨城県交通サービス株式会社"]);
+    expect(prefixed(body)).toEqual(["茨城県交通サービス株式会社", "茨城県交通株式会社"]);
     expect(prefixed((await suggest("茨城県交通サ")).body)).toEqual(["茨城県交通サービス株式会社"]);
   });
 

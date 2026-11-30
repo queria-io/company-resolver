@@ -50,7 +50,8 @@ const TABLES = [
     name: "autocomplete_leaf",
     shard: { key: "leaf", n: 8192 },
     by: ["shard"],
-    order: "shard, leaf, length(key), kind = 'furigana', corporate_number",
+    order:
+      "shard, leaf, edinet_capital DESC NULLS LAST, length(key), kind = 'furigana', corporate_number",
     optional: true,
   },
   // 規則 prefix_owner の機関の側に使う。表の無いバージョンでは置かず、Worker は機関を先頭の持ち主にしない

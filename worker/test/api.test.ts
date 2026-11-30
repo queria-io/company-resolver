@@ -1,23 +1,24 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { HOUJIN_ATTRIBUTION } from "../src/attribution";
+import { EDINET_ATTRIBUTION, HOUJIN_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 import { openapi } from "../src/openapi";
 
 describe("API の共通の決めごと", () => {
   it("正引き・batch・候補の検索の応答に出典を付ける", async () => {
-    const urls = [
-      "/v1/forward?name=株式会社クエリア",
-      "/v1/forward/batch?name=株式会社クエリア",
-      "/v1/autocomplete?name=クエリア",
-    ];
-    for (const url of urls) {
+    const cases = [
+      ["/v1/forward?name=株式会社クエリア", [HOUJIN_ATTRIBUTION]],
+      ["/v1/forward/batch?name=株式会社クエリア", [HOUJIN_ATTRIBUTION]],
+      // 候補の並び順に EDINET の提出者を使う
+      ["/v1/autocomplete?name=クエリア", [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]],
+    ] as const;
+    for (const [url, attribution] of cases) {
       const body = (await (await app.request(url, {}, env)).json()) as { source: unknown };
       expect(body.source).toEqual({
         dataset: "queria/company_resolver",
         version: "local",
-        attribution: [HOUJIN_ATTRIBUTION],
+        attribution,
       });
     }
   });

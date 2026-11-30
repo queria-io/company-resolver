@@ -18,6 +18,8 @@ type Row = {
   key: string;
   kind: Kind;
   corporate_number: string;
+  /** EDINET の提出者の資本金。提出者でない法人は null */
+  edinet_capital: number | null;
   name: string;
   furigana: string | null;
   lg_code: string | null;
@@ -61,8 +63,12 @@ const loadDense = (read: RowReader): Promise<Set<string>> => {
   return dense;
 };
 
-/** 同じ順に並べる比較 (autocomplete_top・autocomplete_leaf の並びと同じ): 文字列の短い順、商号が先、法人番号の順 */
+/**
+ * 同じ順に並べる比較 (autocomplete_top・autocomplete_leaf の並びと同じ): EDINET の提出者を先に資本金の大きい順、
+ * 文字列の短い順、商号が先、法人番号の順
+ */
 const byRank = (a: Row, b: Row) =>
+  (b.edinet_capital ?? -1) - (a.edinet_capital ?? -1) ||
   Array.from(a.key).length - Array.from(b.key).length ||
   Number(a.kind === "furigana") - Number(b.kind === "furigana") ||
   a.corporate_number.localeCompare(b.corporate_number);

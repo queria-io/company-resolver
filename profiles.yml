@@ -37,3 +37,8 @@ company_resolver:
           alias: invoice_issuers
           is_ducklake: true
           read_only: true
+        # 候補の検索 (/v1/autocomplete) で、EDINET の提出者を前に並べるのに使う。読むだけ。テストの索引は手元のカタログに差し替える
+        - path: "{{ env_var('EDINET', 'ducklake:https://data.queria.io/datasets/queria/edinet/metadata.db') }}"
+          alias: edinet
+          is_ducklake: true
+          read_only: true

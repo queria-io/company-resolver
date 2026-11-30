@@ -133,6 +133,21 @@ def invoice_source(path: Path) -> None:
                 [INVOICE_AS_OF])
 
 
+# EDINET の提出者 (法人番号, 資本金)。候補の検索で、提出者を前に資本金の大きい順に並べるのを試す
+EDINET_FILERS = [("1000000000004", 100), ("1000000000016", 500)]
+
+
+def edinet_source(path: Path) -> None:
+    """EDINET のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
+    con = duckdb.connect()
+    con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS e (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE TABLE e.mart_companies (edinet_code VARCHAR, corporate_number VARCHAR, capital BIGINT)")
+    con.executemany("INSERT INTO e.mart_companies VALUES (?, ?, ?)",
+                    [(f"E{i:05d}", n, capital) for i, (n, capital) in enumerate(EDINET_FILERS)])
+    # 法人番号の無い提出者 (個人・外国法人など)
+    con.execute("INSERT INTO e.mart_companies VALUES ('E99999', NULL, 1000)")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -140,11 +155,14 @@ def main() -> None:
         source(tmp / "houjin")
         (tmp / "invoice").mkdir()
         invoice_source(tmp / "invoice")
+        (tmp / "edinet").mkdir()
+        edinet_source(tmp / "edinet")
         shutil.rmtree(FIXTURE, ignore_errors=True)
         env = {
             **os.environ,
             "HOUJIN_BANGOU": f"ducklake:{tmp}/houjin/catalog.sqlite",
             "INVOICE_ISSUERS": f"ducklake:{tmp}/invoice/catalog.sqlite",
+            "EDINET": f"ducklake:{tmp}/edinet/catalog.sqlite",
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
