@@ -9,7 +9,7 @@ WITH k AS (
     LEFT JOIN {{ ref('autocomplete_dense') }} d ON d.prefix = left(k.key, r.l)
     GROUP BY ALL
 )
-SELECT left(k.key, k.dense_length + 1) AS leaf, k.key, k.kind, k.corporate_number, c.name, c.lg_code
+SELECT left(k.key, k.dense_length + 1) AS leaf, k.key, k.kind, k.corporate_number, c.name, c.furigana, c.lg_code, c.street_number
 FROM k JOIN {{ ref('company_name') }} c USING (corporate_number)
 WHERE k.dense_length < length(k.key)
 ORDER BY leaf, length(k.key), k.kind = 'furigana', k.corporate_number

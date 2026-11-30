@@ -22,3 +22,5 @@ columns:
   - name: furigana
     title: フリガナ
     description: "NFKC で正規化したフリガナ。法人番号公表サイトに無い法人は NULL"
+  - name: street_number
+    title: 丁目番地等

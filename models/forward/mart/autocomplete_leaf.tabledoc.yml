@@ -22,6 +22,11 @@ columns:
   - name: name
     title: 商号
     description: "NFKC で正規化した商号"
+  - name: furigana
+    title: フリガナ
+    description: "NFKC で正規化したフリガナ"
   - name: lg_code
     title: 全国地方公共団体コード
     description: "本店所在地の市区町村"
+  - name: street_number
+    title: 丁目番地等

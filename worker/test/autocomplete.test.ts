@@ -7,6 +7,12 @@ type Body = {
   candidates: { corporate_number: string; name: string; city: string | null; evidence: object }[];
 };
 
+/** 前方一致した候補 (正引きで埋めた候補を除く) の商号 */
+const prefixed = (body: Body) =>
+  body.candidates
+    .filter((c) => ["exact", "prefix"].includes(Object.values(c.evidence)[0] as string))
+    .map((c) => c.name);
+
 const suggest = async (name: string, limit?: number) => {
   const params = new URLSearchParams({ name, ...(limit ? { limit: String(limit) } : {}) });
   const res = await app.request(`/v1/autocomplete?${params}`, {}, env);
@@ -26,6 +32,8 @@ describe("/v1/autocomplete", () => {
     ]);
     expect(body.candidates[0]).toMatchObject({
       corporate_number: "1000000000001",
+      furigana: "クエリア",
+      street_number: "1-1",
       prefecture: "東京都",
       city: "千代田区",
       lg_code: "131016",
@@ -39,22 +47,17 @@ describe("/v1/autocomplete", () => {
     expect(body.candidates[0].evidence).toEqual({ name: "exact" });
   });
 
-  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を返す", async () => {
+  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を先に返す", async () => {
     const { body } = await suggest("茨城県交通");
-    expect(body.candidates.map((c) => c.name)).toEqual([
-      "茨城県交通株式会社",
-      "茨城県交通サービス株式会社",
-    ]);
-    expect((await suggest("茨城県交通サ")).body.candidates.map((c) => c.name)).toEqual([
-      "茨城県交通サービス株式会社",
-    ]);
+    expect(prefixed(body)).toEqual(["茨城県交通株式会社", "茨城県交通サービス株式会社"]);
+    expect(prefixed((await suggest("茨城県交通サ")).body)).toEqual(["茨城県交通サービス株式会社"]);
   });
 
   it("法人格・全角半角・平仮名の違いを揃えて引く", async () => {
-    const names = async (q: string) => (await suggest(q)).body.candidates.map((c) => c.name);
+    const names = async (q: string) => prefixed((await suggest(q)).body);
     expect(await names("株式会社キヤリア")).toEqual(["株式会社キヤリアバンク"]);
     expect(await names("ｷｬﾘｱ")).toEqual(["株式会社キヤリアバンク"]);
-    expect(await names("いばらきけん")).toEqual([]);
+    expect(await names("てすとこうぎよう")).toEqual(["株式会社テスト工業"]);
     expect(await names("茨城県土浦花き")).toEqual(["株式会社茨城県土浦花き市場"]);
   });
 
@@ -67,10 +70,25 @@ describe("/v1/autocomplete", () => {
 
   it("先頭の「〜法人」を除いた名前でも引く", async () => {
     const { body } = await suggest("茨城県立大");
-    expect(body.candidates.map((c) => c.name)).toEqual(["公立大学法人茨城県立大学"]);
+    expect(prefixed(body)).toEqual(["公立大学法人茨城県立大学"]);
   });
 
-  it("前方一致する法人が無ければ空、name が無ければ 400", async () => {
+  it("前方一致する法人が足りなければ、正引きの近い商号の候補で埋める", async () => {
+    const { body } = await suggest("キャリアバング");
+    expect(body.candidates[0]).toMatchObject({
+      name: "株式会社キヤリアバンク",
+      furigana: null,
+      evidence: { name: "edit(1)" },
+    });
+    const former = await suggest("旧テスト工業");
+    expect(former.body.candidates[0]).toMatchObject({
+      name: "株式会社テスト工業",
+      former_name: "株式会社旧テスト工業",
+      evidence: { name: "former" },
+    });
+  });
+
+  it("近い商号も無ければ空、name が無ければ 400", async () => {
     expect((await suggest("存在しない会社")).body.candidates).toEqual([]);
     expect((await app.request("/v1/autocomplete", {}, env)).status).toBe(400);
   });

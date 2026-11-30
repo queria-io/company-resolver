@@ -4,7 +4,8 @@ import pyarrow.compute as pc
 
 def model(dbt, session):
     t = session.sql("""
-        SELECT corporate_number, name, prefecture_name, city_name, lg_code, nullif(furigana, '') AS furigana
+        SELECT corporate_number, name, prefecture_name, city_name, lg_code, nullif(furigana, '') AS furigana,
+            street_number
         FROM houjin_bangou.main.mart_houjin_bangou
     """).to_arrow_table()
     for col in ("name", "furigana"):

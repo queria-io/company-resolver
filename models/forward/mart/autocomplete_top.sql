@@ -15,6 +15,6 @@ ranked AS (
     FROM p
     QUALIFY rank <= {{ var('autocomplete_top') }}
 )
-SELECT r.prefix, r.rank, r.key, r.kind, r.corporate_number, c.name, c.lg_code
+SELECT r.prefix, r.rank, r.key, r.kind, r.corporate_number, c.name, c.furigana, c.lg_code, c.street_number
 FROM ranked r JOIN {{ ref('company_name') }} c USING (corporate_number)
 ORDER BY r.prefix, r.rank

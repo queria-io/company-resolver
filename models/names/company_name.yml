@@ -16,3 +16,5 @@ models:
         data_type: varchar
       - name: furigana
         data_type: varchar
+      - name: street_number
+        data_type: varchar
