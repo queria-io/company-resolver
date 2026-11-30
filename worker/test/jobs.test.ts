@@ -1,0 +1,87 @@
+import { createExecutionContext, env, getQueueResult, createMessageBatch } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+import worker, { app } from "../src/index";
+import { type JobMessage, type JobStatus, processChunk } from "../src/jobs";
+
+const post = (csv: string, query = "") =>
+  app.request(`/v1/jobs${query}`, { method: "POST", body: csv }, env);
+
+/** ジョブを作り、塊をすべて処理する (キューの配達を待たずに、同じ処理をテストから呼ぶ) */
+const run = async (csv: string, query = "") => {
+  const res = await post(csv, query);
+  expect(res.status).toBe(202);
+  const job = (await res.json()) as JobStatus;
+  const chunks = Math.ceil(job.rows / 100);
+  for (let chunk = 0; chunk < chunks; chunk++) await processChunk(env, { id: job.id, chunk });
+  return job;
+};
+
+const status = async (id: string) =>
+  (await (await app.request(`/v1/jobs/${id}`, {}, env)).json()) as JobStatus;
+
+describe("/v1/jobs", () => {
+  it("CSV を照合し、入力の列の後ろに法人番号と照合の結果を足した CSV を返す", async () => {
+    const job = await run(
+      "id,name,address\n1,株式会社クエリア,東京都千代田区\n2,クエリア商事株式会社,\n3,,\n",
+    );
+    expect(job.rows).toBe(3);
+    expect(await status(job.id)).toMatchObject({ status: "done", rows: 3, processed_rows: 3 });
+    const res = await app.request(`/v1/jobs/${job.id}/result`, {}, env);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text.split("\r\n")).toEqual([
+      "﻿id,name,address,corporate_number,status,same_name_count,resolved_name,prefecture,city,lg_code,name_evidence",
+      "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,東京都,千代田区,131016,exact",
+      "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,東京都,千代田区,131016,exact",
+      "3,,,,invalid,,,,,,",
+      "",
+    ]);
+  });
+
+  it("列の名前を name_column・address_column で選べ、Shift_JIS も読む", async () => {
+    const csv = new Uint8Array([
+      137, 239, 142, 208, 44, 143, 138, 141, 221, 146, 110, 10, 138, 148, 142, 174, 137, 239, 142,
+      208, 131, 78, 131, 71, 131, 138, 131, 65, 44, 141, 76, 147, 135, 140, 167, 149, 123, 146, 134,
+      142, 115, 10,
+    ]);
+    const res = await app.request(
+      `/v1/jobs?${new URLSearchParams({ encoding: "shift_jis", name_column: "会社", address_column: "所在地" })}`,
+      { method: "POST", body: csv },
+      env,
+    );
+    expect(res.status).toBe(202);
+    const job = (await res.json()) as JobStatus;
+    await processChunk(env, { id: job.id, chunk: 0 });
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text).toContain("株式会社クエリア,広島県府中市,1000000000003,matched");
+  });
+
+  it("終わるまでは running で、結果は 409", async () => {
+    const res = await post("name\n株式会社クエリア\n");
+    const job = (await res.json()) as JobStatus;
+    expect(job.status).toBe("running");
+    expect((await app.request(`/v1/jobs/${job.id}/result`, {}, env)).status).toBe(409);
+  });
+
+  it("キューの consumer が塊を処理する", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    const batch = createMessageBatch<JobMessage>("company-resolver-jobs", [
+      { id: "m1", timestamp: new Date(), attempts: 1, body: { id: job.id, chunk: 0 } },
+    ]);
+    const ctx = createExecutionContext();
+    await worker.queue(batch, env);
+    expect((await getQueueResult(batch, ctx)).explicitAcks).toEqual(["m1"]);
+    expect((await status(job.id)).status).toBe("done");
+  });
+
+  it("見出しに名前の列が無い・行が無いなどは 400、無いジョブは 404", async () => {
+    expect((await post("company\nx\n")).status).toBe(400);
+    expect((await post("name\n")).status).toBe(400);
+    expect((await post("name\nx\n", "?address_column=addr")).status).toBe(400);
+    expect(
+      (await app.request("/v1/jobs/00000000-0000-4000-8000-000000000000", {}, env)).status,
+    ).toBe(404);
+    expect((await app.request("/v1/jobs/abc", {}, env)).status).toBe(404);
+  });
+});

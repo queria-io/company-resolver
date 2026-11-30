@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { assetFiles, rowReader } from "../src/assets";
 import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
-import app from "../src/index";
+import { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
 const forward = async (query: Record<string, string>): Promise<Answer> => {
