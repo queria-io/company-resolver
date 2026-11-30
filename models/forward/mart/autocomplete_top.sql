@@ -1,6 +1,6 @@
--- 法人が多い接頭辞 (autocomplete_dense) ごとの、候補の上位 {{ var('autocomplete_top') }} 社。並べ方は autocomplete_leaf と同じで、
--- EDINET の提出者を先に資本金の大きい順、次に前方一致した文字列 (key) の短い順、商号をフリガナより先、法人番号の順。
--- 1 社は最も前に並ぶ文字列の 1 行だけ
+-- 法人が多い接頭辞 (autocomplete_dense) ごとの候補。Worker が limit 件を選べるように、前方一致した文字列 (key) の短い順
+-- (商号をフリガナより先、法人番号の順) の上位 {{ var('autocomplete_top') }} 社と、EDINET の提出者の資本金の大きい順の
+-- 上位 {{ var('autocomplete_top') }} 社を持つ。rank は短い順の順位。1 社は最も前に並ぶ文字列の 1 行だけ
 WITH p AS (
     SELECT d.prefix, k.corporate_number, k.key, k.kind, k.edinet_capital
     FROM {{ ref('autocomplete_key') }} k,
@@ -11,11 +11,14 @@ WITH p AS (
         PARTITION BY d.prefix, k.corporate_number ORDER BY length(k.key), k.kind = 'furigana', k.key) = 1
 ),
 ranked AS (
-    SELECT *, row_number() OVER (
-        PARTITION BY prefix
-        ORDER BY edinet_capital DESC NULLS LAST, length(key), kind = 'furigana', corporate_number) AS rank
+    SELECT *,
+        row_number() OVER (PARTITION BY prefix ORDER BY length(key), kind = 'furigana', corporate_number) AS rank,
+        row_number() OVER (
+            PARTITION BY prefix
+            ORDER BY edinet_capital DESC NULLS LAST, length(key), kind = 'furigana', corporate_number) AS filer_rank
     FROM p
     QUALIFY rank <= {{ var('autocomplete_top') }}
+        OR (edinet_capital IS NOT NULL AND filer_rank <= {{ var('autocomplete_top') }})
 )
 SELECT r.prefix, r.rank, r.key, r.kind, r.corporate_number, r.edinet_capital, c.name, c.furigana, c.lg_code, c.street_number
 FROM ranked r JOIN {{ ref('company_name') }} c USING (corporate_number)

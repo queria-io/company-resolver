@@ -18,7 +18,7 @@ type Row = {
   key: string;
   kind: Kind;
   corporate_number: string;
-  /** EDINET の提出者の資本金。提出者でない法人は null */
+  /** EDINET の提出者の資本金。提出者でない法人は null (列の無い前の索引では undefined) */
   edinet_capital: number | null;
   name: string;
   furigana: string | null;
@@ -63,23 +63,37 @@ const loadDense = (read: RowReader): Promise<Set<string>> => {
   return dense;
 };
 
-/**
- * 同じ順に並べる比較 (autocomplete_top・autocomplete_leaf の並びと同じ): EDINET の提出者を先に資本金の大きい順、
- * 文字列の短い順、商号が先、法人番号の順
- */
-const byRank = (a: Row, b: Row) =>
-  (b.edinet_capital ?? -1) - (a.edinet_capital ?? -1) ||
+/** 前方一致した文字列の短い順、商号が先、法人番号の順 (autocomplete_top の rank・autocomplete_leaf の並びと同じ) */
+const byLength = (a: Row, b: Row) =>
   Array.from(a.key).length - Array.from(b.key).length ||
   Number(a.kind === "furigana") - Number(b.kind === "furigana") ||
   a.corporate_number.localeCompare(b.corporate_number);
 
-/** 入力で始まる行を並べ、1 社 1 行にする (最も前に並ぶ行を残す) */
+/** EDINET の提出者の資本金の大きい順 */
+const byCapital = (a: Row, b: Row) =>
+  (b.edinet_capital ?? -1) - (a.edinet_capital ?? -1) || byLength(a, b);
+
+/** 入力で始まる行を短い順に並べ、1 社 1 行にする (最も前に並ぶ行を残す) */
 const rankLeaf = (rows: readonly Row[], key: string): Row[] => {
   const seen = new Set<string>();
   return rows
     .filter((r) => r.key.startsWith(key))
-    .toSorted(byRank)
+    .toSorted(byLength)
     .filter((r) => !seen.has(r.corporate_number) && seen.add(r.corporate_number));
+};
+
+/**
+ * limit 件を選ぶ。前半 (半分を切り上げた件数) までは EDINET の提出者を資本金の大きい順に、残りは提出者かどうかによらず
+ * 短い順に並べる。提出者だけで埋めると、入力と全体で一致する提出者でない法人が候補から落ちるので、半分までにする
+ */
+const pick = (rows: readonly Row[], limit: number): Row[] => {
+  const filers = rows
+    .filter((r) => r.edinet_capital != null)
+    .toSorted(byCapital)
+    .slice(0, Math.ceil(limit / 2));
+  const chosen = new Set(filers.map((r) => r.corporate_number));
+  const rest = rows.filter((r) => !chosen.has(r.corporate_number)).toSorted(byLength);
+  return [...filers, ...rest].slice(0, limit);
 };
 
 /** 入力の文字列 key が始まる、autocomplete_dense に無い最も短い接頭辞 (autocomplete_leaf の leaf) */
@@ -115,7 +129,7 @@ export const autocomplete = async (
         );
       })();
   const cityOf = new Map(cities.map((c) => [c.lg_code, c]));
-  const prefixed = rows.slice(0, limit).map((r): Suggestion => {
+  const prefixed = pick(rows, limit).map((r): Suggestion => {
     const city = r.lg_code ? cityOf.get(r.lg_code) : undefined;
     const match = r.key === key ? "exact" : "prefix";
     return {

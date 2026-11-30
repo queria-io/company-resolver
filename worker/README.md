@@ -57,7 +57,7 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 ## 索引
 
-リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎日 `.github/workflows/sync.yml` が法人番号のデータセット（`houjin_bangou`）と適格請求書発行事業者のデータセット（`invoice_issuers`、逆引きの `invoice` だけ）から作り直す。
+リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎日 `.github/workflows/sync.yml` が法人番号のデータセット（`houjin_bangou`）と適格請求書発行事業者のデータセット（`invoice_issuers`、逆引きの `invoice` だけ）、EDINET のデータセット（`edinet`、候補の検索の並べ方に使う提出者と資本金だけ）から作り直す。
 
 ### 正引き（静的アセット）
 
@@ -71,7 +71,7 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 | `posting_common` | `data/posting_common/{common_id}/{bucket}.parquet` | 出現する法人が 10,000 を超える bigram ごとの法人。`bucket` は lg_code を 64 で割った余り |
 | `city` | `data/city.parquet` | 市区町村の lg_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
 | `autocomplete_dense` | `data/autocomplete_dense.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
-| `autocomplete_top` | `data/autocomplete_top/{shard}.parquet` | `autocomplete_dense` の接頭辞ごとの上位 20 社。1,024 個 |
+| `autocomplete_top` | `data/autocomplete_top/{shard}.parquet` | `autocomplete_dense` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。1,024 個 |
 | `autocomplete_leaf` | `data/autocomplete_leaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。8,192 個 |
 | `public_body` | `data/public_body.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
 

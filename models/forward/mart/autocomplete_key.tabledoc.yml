@@ -14,7 +14,7 @@ columns:
     title: 法人番号
   - name: edinet_capital
     title: EDINET の提出者の資本金
-    description: "EDINET コードリストの資本金（単位は EDINET コードリストのまま）。資本金の無い提出者は 0、提出者でない法人は NULL"
+    description: "EDINET コードリストの資本金（百万円）。法人番号のある内国法人の提出者だけ。資本金の無い提出者は 0、提出者でない法人は NULL"
   - name: key
     title: 文字列
     description: "正規化した商号の本体かフリガナ"

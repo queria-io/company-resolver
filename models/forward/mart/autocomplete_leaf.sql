@@ -12,4 +12,4 @@ WITH k AS (
 SELECT left(k.key, k.dense_length + 1) AS leaf, k.key, k.kind, k.corporate_number, k.edinet_capital, c.name, c.furigana, c.lg_code, c.street_number
 FROM k JOIN {{ ref('company_name') }} c USING (corporate_number)
 WHERE k.dense_length < length(k.key)
-ORDER BY leaf, k.edinet_capital DESC NULLS LAST, length(k.key), k.kind = 'furigana', k.corporate_number
+ORDER BY leaf, length(k.key), k.kind = 'furigana', k.corporate_number

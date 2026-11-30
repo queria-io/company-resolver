@@ -1,7 +1,7 @@
 -- 候補の検索 (/v1/autocomplete) で前方一致に使う文字列と法人。1 社に、商号の本体、先頭の「〜法人」
 -- (一般社団法人・医療法人社団など) を除いた商号の本体、フリガナの 3 つまで。平仮名は片仮名にする (kana_key)。
 -- 同じ法人の同じ文字列は商号の行を残す。edinet_capital は EDINET の提出者の資本金 (提出者でない法人は NULL) で、
--- 候補を並べるときに提出者を前に、資本金の大きい順に並べる
+-- 候補を並べるときに、前半までは提出者を資本金の大きい順に並べるのに使う
 WITH c AS (
     SELECT corporate_number, {{ kana_key('name') }} AS name_key, {{ kana_key('furigana') }} AS furigana_key
     FROM {{ ref('company_name') }}

@@ -5,7 +5,7 @@ description: |-
 
   - 文字列ごとに、先頭から autocomplete_dense に無い最も短い接頭辞を leaf に持ちます
   - 文字列の全体が autocomplete_dense にある行は持ちません
-  - leaf ごとに、EDINET の提出者を先に資本金の大きい順、次に文字列の短い順、商号をフリガナより先、法人番号の順に並べます
+  - leaf ごとに、文字列の短い順、商号をフリガナより先、法人番号の順に並べます
 topics:
   - 法人番号
 sources: [houjin-bangou, edinet]
@@ -22,7 +22,7 @@ columns:
     title: 法人番号
   - name: edinet_capital
     title: EDINET の提出者の資本金
-    description: "EDINET コードリストの資本金（単位は EDINET コードリストのまま）。資本金の無い提出者は 0、提出者でない法人は NULL"
+    description: "EDINET コードリストの資本金（百万円）。法人番号のある内国法人の提出者だけ。資本金の無い提出者は 0、提出者でない法人は NULL"
   - name: name
     title: 商号
     description: "NFKC で正規化した商号"
