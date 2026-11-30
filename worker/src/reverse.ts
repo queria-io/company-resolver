@@ -14,6 +14,25 @@ export type FormerAddress = {
   until: string | null;
 };
 
+/** 適格請求書発行事業者の登録。状態は as_of (国税庁の配布ファイルの作成日) の時点 */
+export type Invoice = {
+  /** T + 法人番号 */
+  registration_number: string;
+  /** registered は登録中、scheduled は登録の日が未到来、expired は失効、revoked は取消 */
+  status: "registered" | "scheduled" | "expired" | "revoked";
+  registration_date: string | null;
+  expire_date: string | null;
+  disposal_date: string | null;
+  as_of: string | null;
+};
+
+type InvoiceRow = Omit<Invoice, "registration_date" | "expire_date" | "disposal_date" | "as_of"> & {
+  registration_date: Day;
+  expire_date: Day;
+  disposal_date: Day;
+  as_of: Day;
+};
+
 export type Company = {
   corporate_number: string;
   /** closed は登記記録が閉鎖された法人 (清算の結了・合併による解散など) */
@@ -37,6 +56,8 @@ export type Company = {
   former_names: FormerName[];
   /** 旧所在地。古い順。until はその所在地でなくなった日 */
   former_addresses: FormerAddress[];
+  /** 適格請求書発行事業者の登録。登録したことのない法人は null */
+  invoice: Invoice | null;
 };
 
 type Row = {
@@ -54,6 +75,7 @@ type Row = {
   successor_corporate_number: string | null;
   former_names: { name: string; until: Day }[] | null;
   former_addresses: (Omit<FormerAddress, "until"> & { until: Day })[] | null;
+  invoice?: InvoiceRow | null;
 };
 
 const COLUMNS: (keyof Row)[] = [
@@ -71,6 +93,7 @@ const COLUMNS: (keyof Row)[] = [
   "successor_corporate_number",
   "former_names",
   "former_addresses",
+  "invoice",
 ];
 
 /** 法人番号は 13 桁の数字 */
@@ -86,6 +109,7 @@ const toCompany = ({
   close_date,
   former_names,
   former_addresses,
+  invoice,
   ...rest
 }: Row): Company => ({
   corporate_number: rest.corporate_number,
@@ -103,6 +127,16 @@ const toCompany = ({
   successor_corporate_number: rest.successor_corporate_number,
   former_names: (former_names ?? []).map((f) => ({ ...f, until: toDate(f.until) })),
   former_addresses: (former_addresses ?? []).map((f) => ({ ...f, until: toDate(f.until) })),
+  // 登録の無い法人の struct は hyparquet が undefined で返す
+  invoice: invoice
+    ? {
+        ...invoice,
+        registration_date: toDate(invoice.registration_date),
+        expire_date: toDate(invoice.expire_date),
+        disposal_date: toDate(invoice.disposal_date),
+        as_of: toDate(invoice.as_of),
+      }
+    : null,
 });
 
 /** 大きさの分からないファイル (目録) の大きさ。索引を読み直すまで覚えておき、問い合わせのたびに HEAD しない */
