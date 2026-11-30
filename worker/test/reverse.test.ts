@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import fixtures from "virtual:index-fixture";
 
-import app from "../src/index";
+import { app } from "../src/index";
 
 beforeAll(async () => {
   await Promise.all(
@@ -49,6 +49,14 @@ describe("/v1/reverse", () => {
           until: "2022-04-01",
         },
       ],
+      invoice: {
+        registration_number: "T1000000000001",
+        status: "registered",
+        registration_date: "2023-10-01",
+        expire_date: null,
+        disposal_date: null,
+        as_of: "2026-11-01",
+      },
     });
   });
 
@@ -61,6 +69,20 @@ describe("/v1/reverse", () => {
       successor_corporate_number: "1000000000001",
       former_names: [{ name: "クエリア工業株式会社", until: "2023-01-01" }],
     });
+  });
+
+  it("適格請求書発行事業者の登録は、失効・取消も状態と日付を返し、登録したことのない法人は null", async () => {
+    const invoice = async (n: string) =>
+      ((await (await reverse(n)).json()) as { invoice: unknown }).invoice;
+    expect(await invoice("1000000000004")).toMatchObject({
+      status: "expired",
+      expire_date: "2025-03-31",
+    });
+    expect(await invoice("1000000000009")).toMatchObject({
+      status: "revoked",
+      disposal_date: "2024-06-30",
+    });
+    expect(await invoice("1000000000003")).toBeNull();
   });
 
   it("2 回目はフッターを拠点のキャッシュから取り、行グループだけを読む", async () => {
