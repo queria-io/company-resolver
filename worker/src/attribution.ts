@@ -1,8 +1,8 @@
 // 応答の出典 (source)。法人番号公表サイトと適格請求書発行事業者公表サイトの利用規約は、出典の表示と、加工したときは
 // その旨の記載を求めるので、結果を公開するときは attribution を一緒に表示してもらう
 
-/** 索引のデータセット (Queria の company_resolver) */
-export const DATASET = "company_resolver";
+/** 索引のデータセット (所有者/名前) */
+export const DATASET = "queria/company_resolver";
 
 export const HOUJIN_ATTRIBUTION =
   "出典：国税庁法人番号公表サイト（国税庁）（https://www.houjin-bangou.nta.go.jp/）のデータを Queria が加工して作成";
