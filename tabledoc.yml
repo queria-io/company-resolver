@@ -30,7 +30,7 @@ contributors:
     roles: [rightsHolder]
 
 spatial_coverage: [JP]
-update_frequency: monthly
+update_frequency: daily
 schemas:
   - name: forward
     title: 正引き

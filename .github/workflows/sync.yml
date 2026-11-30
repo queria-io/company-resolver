@@ -6,7 +6,8 @@ on:
     paths-ignore:
       - "worker/**" # Worker の変更ではデータを作り直さない
   schedule:
-    - cron: "0 21 2 * *" # 法人番号のデータセットの月次の更新を受けて作り直す
+    # 法人番号のデータセットの日次の更新 (05:00 JST に始まり、公開は 10 時ごろ) を受けて、毎日 12:00 JST に作り直す
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 concurrency:
