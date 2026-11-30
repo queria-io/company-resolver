@@ -201,13 +201,13 @@ app.post("/v1/jobs", async (c) => {
   const body = c.req.raw.body;
   if (!body) return c.json({ error: "本文に CSV を渡してください" }, 400);
   const ip = c.req.header("cf-connecting-ip");
-  if (c.env.JOB_LIMITER && ip && !(await c.env.JOB_LIMITER.limit({ key: ip })).success) {
-    return c.json({ error: "ジョブを作る回数が多すぎます。少し待ってから呼んでください" }, 429);
-  }
+  const limiter = c.env.JOB_LIMITER;
   const job = await createJob(c.env, body, {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
+    // 回数は見出しを確かめたあとに数える (列の名前の誤りで回数を使わない)
+    limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
   });
   if ("error" in job) return c.json({ error: job.error }, job.status);
   return c.json(await jobStatus(c.env, job), 202);

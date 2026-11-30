@@ -7,6 +7,8 @@ import {
   type JobMessage,
   type JobStatus,
   SEGMENT_ROWS,
+  createJob,
+  expandSegment,
   failMessage,
   loadJob,
   processChunk,
@@ -20,6 +22,7 @@ const processAll = async ({ id }: JobStatus) => {
   const job = await loadJob(env, id);
   if (!job) throw new Error(`missing job ${id}`);
   for (const [segment, rows] of job.segment_rows.entries()) {
+    await expandSegment(env, job, segment);
     for (let chunk = 0; chunk * CHUNK_ROWS < rows; chunk++) {
       await processChunk(env, { id, segment, chunk });
     }
@@ -79,7 +82,7 @@ describe("/v1/jobs", () => {
     );
     expect(res.status).toBe(202);
     const job = (await res.json()) as JobStatus;
-    await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
+    await processAll(job);
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
     expect(text).toContain("株式会社クエリア,広島県府中市,1000000000003,matched");
   });
@@ -175,14 +178,52 @@ describe("/v1/jobs", () => {
     expect(await status(job.id)).toMatchObject({ status: "done", processed_rows: 2 });
   });
 
-  it("入力のセグメントが無いチャンクは失敗にし、dead letter のキューで行の数だけ error を置く", async () => {
+  it("入力が無いセグメントは失敗にし、dead letter のキューで行の数だけ error を置く", async () => {
     const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
     await env.JOBS.delete(`jobs/${job.id}/input/0.json`);
-    await expect(processChunk(env, { id: job.id, segment: 0, chunk: 0 })).rejects.toThrow();
-    await failMessage(env, { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
+    await expect(processAll(job)).rejects.toThrow();
+    await failMessage(env, { kind: "segment", id: job.id, segment: 0 });
     expect((await status(job.id)).status).toBe("done");
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
     expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,", ""]);
+  });
+
+  it("入力が無いチャンクは失敗にし、dead letter のキューで error を置く", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    const loaded = await loadJob(env, job.id);
+    if (!loaded) throw new Error("missing job");
+    await expandSegment(env, loaded, 0);
+    await env.JOBS.delete(`jobs/${job.id}/input/0/0.json`);
+    await expect(processChunk(env, { id: job.id, segment: 0, chunk: 0 })).rejects.toThrow();
+    await failMessage(env, { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,");
+  });
+
+  it("チャンクのメッセージを積んだあとのセグメントは、dead letter のキューで error にしない", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+    const loaded = await loadJob(env, job.id);
+    if (!loaded) throw new Error("missing job");
+    await expandSegment(env, loaded, 0);
+    await failMessage(env, { kind: "segment", id: job.id, segment: 0 });
+    expect((await status(job.id)).status).toBe("running");
+    await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text.split("\r\n")[1]).toContain(",1000000000001,");
+  });
+
+  it("作る回数の上限は見出しを確かめたあとに数え、超えたら 429", async () => {
+    const calls: string[] = [];
+    const limit = async () => {
+      calls.push("limit");
+      return false;
+    };
+    const body = (csv: string) => new Response(csv).body ?? new ReadableStream();
+    const options = { encoding: "utf-8", nameColumn: "name", limit };
+    expect(await createJob(env, body("company\nx\n"), options)).toMatchObject({ status: 400 });
+    expect(calls).toEqual([]);
+    expect(await createJob(env, body("name\nx\n"), options)).toMatchObject({ status: 429 });
+    expect(calls).toEqual(["limit"]);
   });
 
   it("encoding として復号できない CSV は 400", async () => {
@@ -193,7 +234,7 @@ describe("/v1/jobs", () => {
 
   it("結果を置いたあとに dead letter のキューに移ったチャンクは、照合の結果を残す", async () => {
     const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
-    await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
+    await processAll(job);
     await consume("company-resolver-jobs-dlq", { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
     expect(text.split("\r\n")[1]).toContain(",1000000000001,");

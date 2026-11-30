@@ -26,7 +26,8 @@
         "max_retries": 3,
         "dead_letter_queue": "company-resolver-jobs-dlq",
       },
-      { "queue": "company-resolver-jobs-dlq", "max_batch_size": 1, "max_retries": 3 },
+      // dead letter のキューの処理は 60 秒おきに 100 回までやり直す (R2 の一時的な失敗で結果が置かれないままにしない)
+      { "queue": "company-resolver-jobs-dlq", "max_batch_size": 1, "max_retries": 100 },
     ],
   },
   "vars": {
