@@ -29,11 +29,11 @@ GET /v1/reverse?corporate_number=1180301018771
 
 ## 索引
 
-リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎月 `.github/workflows/sync.yml` が法人番号のデータセットから作り直す。
+リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎日 `.github/workflows/sync.yml` が法人番号のデータセットから作り直す。
 
 ### 正引き（静的アセット）
 
-`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎月の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_name`・`gram`・`posting_rare` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。分ける数は `build-data.mjs` の `TABLES`・`../dbt_project.yml` の `vars` と `src/forward.ts` で揃える。
+`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎日の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_name`・`gram`・`posting_rare` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。分ける数は `build-data.mjs` の `TABLES`・`../dbt_project.yml` の `vars` と `src/forward.ts` で揃える。
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|
@@ -68,4 +68,4 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 Cloudflare の Workers Builds が、`main` に入った変更を、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから `npx wrangler deploy` で本番（`queria-company-resolver`）にデプロイする。PR をマージすると本番に出る。`main` 以外のブランチへの push は `npx wrangler versions upload` で、本番に出さないバージョン（プレビューの URL）だけを作る。どちらもルートは `worker/`。
 
-データセットの main が進んだとき（毎月の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが Workers Builds の deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、main をビルドし直してデプロイする。
+データセットの main が進んだとき（毎日の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが Workers Builds の deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、main をビルドし直してデプロイする。
