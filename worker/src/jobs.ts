@@ -5,9 +5,11 @@
 // 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
 // 結果は結果のセグメントを順に連結して返す
 import { type AssetLog, assetFiles, rowReader } from "./assets";
-import { HOUJIN_ATTRIBUTION, type Source, sourceOf } from "./attribution";
+import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
+import { type DataEnv, openLookup } from "./lookup";
+import { type Company } from "./reverse";
 
 /** 1 回のジョブの行数の上限 */
 export const MAX_ROWS = 100_000;
@@ -35,7 +37,7 @@ export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 const MAX_NAME_LENGTH = 200;
 const MAX_ADDRESS_LENGTH = 200;
 
-export type JobEnv = { ASSETS: Fetcher; JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
+export type JobEnv = DataEnv & { ASSETS: Fetcher; JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
 export type JobMessage =
   | { kind: "segment"; id: string; segment: number }
   | { kind: "chunk"; id: string; segment: number; chunk: number };
@@ -60,10 +62,14 @@ const RESULT_COLUMNS = [
   "status",
   "same_name_count",
   "resolved_name",
+  "postal_code",
   "prefecture",
   "city",
+  "street_number",
   "lg_code",
   "name_evidence",
+  "invoice_registration_number",
+  "invoice_status",
 ];
 
 const jobKey = (id: string) => `jobs/${id}/job.json`;
@@ -253,7 +259,8 @@ export type JobStatus = {
 };
 
 /** ジョブの結果の出典 */
-export const jobSource = (job: Job): Source => sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION]);
+export const jobSource = (job: Job): Source =>
+  sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION]);
 
 export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<JobStatus> => {
   const done = (await listKeys(env, resultPrefix(job.id))).map((key) =>
@@ -270,24 +277,37 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
   };
 };
 
-/** 1 行の結果の列 (RESULT_COLUMNS の順)。照合しなかった行は status に invalid */
-const resultValues = (answer: Answer | null): (string | number | null)[] => {
-  if (!answer) return [null, "invalid", null, null, null, null, null, null];
+/** 結果の列が空の行 (status だけ入れる) */
+const emptyValues = (status: string) => RESULT_COLUMNS.map((c) => (c === "status" ? status : null));
+
+/**
+ * 1 行の結果の列 (RESULT_COLUMNS の順)。照合しなかった行は status に invalid。郵便番号・丁目番地等・インボイスは、
+ * 候補の 1 位の法人を逆引きした値 (company)
+ */
+const resultValues = (
+  answer: Answer | null,
+  company: Company | null,
+): (string | number | null)[] => {
+  if (!answer) return emptyValues("invalid");
   const top = answer.candidates[0];
   return [
     top?.corporate_number ?? null,
     answer.status,
     answer.same_name_count,
     top?.name ?? null,
+    company?.postal_code ?? null,
     top?.prefecture ?? null,
     top?.city ?? null,
+    company?.street_number ?? null,
     top?.lg_code ?? null,
     top?.evidence.name ?? null,
+    company?.invoice?.registration_number ?? null,
+    company?.invoice?.status ?? null,
   ];
 };
 
 /** 照合できなかった行の結果の列 */
-const ERROR_VALUES = [null, "error", null, null, null, null, null, null];
+const ERROR_VALUES = emptyValues("error");
 
 /** 列の数を見出しにそろえる (足りない列は空、多い列は捨てる) */
 const inputValues = (job: Job, row: readonly string[]) => job.header.map((_, j) => row[j] ?? "");
@@ -371,10 +391,22 @@ export const processChunk = async (
   const read = rowReader(assetFiles(env.ASSETS), log);
   const valid = inputs.flatMap((input) => (input ? [input] : []));
   const answers = await forwardMany(read, await loadCities(read), valid);
-  let next = 0;
-  const lines = rows.map((row, i) =>
-    csvLine([...inputValues(job, row), ...resultValues(inputs[i] ? answers[next++] : null)]),
+  // 候補の 1 位の法人を逆引きして、郵便番号・丁目番地等・インボイスを引く
+  const lookup = await openLookup(env);
+  const companies = await Promise.all(
+    answers.map((answer) => {
+      const top = answer.candidates[0];
+      return top ? lookup.company(top.corporate_number) : null;
+    }),
   );
+  let next = 0;
+  const lines = rows.map((row, i) => {
+    const at = inputs[i] ? next++ : -1;
+    return csvLine([
+      ...inputValues(job, row),
+      ...resultValues(at < 0 ? null : answers[at], at < 0 ? null : companies[at]),
+    ]);
+  });
   await env.JOBS.put(chunkKey(id, segment, chunk), lines.join(""));
   await completeSegment(env, job, segment);
 };

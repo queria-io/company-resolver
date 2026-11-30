@@ -25,6 +25,7 @@ describe("/v1/reverse", () => {
       name: "株式会社クエリア",
       furigana: null,
       kind: "301",
+      postal_code: "1000001",
       prefecture: "東京都",
       city: "千代田区",
       street_number: "1-1",

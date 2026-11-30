@@ -41,6 +41,8 @@ export type Company = {
   furigana: string | null;
   /** 法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社) */
   kind: string;
+  /** 本店所在地の郵便番号 (7 桁)。前の索引には無い */
+  postal_code: string | null;
   prefecture: string | null;
   city: string | null;
   street_number: string | null;
@@ -65,6 +67,7 @@ type Row = {
   name: string;
   furigana: string | null;
   kind: string;
+  post_code?: string | null;
   prefecture_name: string | null;
   city_name: string | null;
   street_number: string | null;
@@ -83,6 +86,7 @@ const COLUMNS: (keyof Row)[] = [
   "name",
   "furigana",
   "kind",
+  "post_code",
   "prefecture_name",
   "city_name",
   "street_number",
@@ -117,6 +121,7 @@ const toCompany = ({
   name: rest.name,
   furigana: rest.furigana,
   kind: rest.kind,
+  postal_code: rest.post_code ?? null,
   prefecture: prefecture_name,
   city: city_name,
   street_number: rest.street_number,
