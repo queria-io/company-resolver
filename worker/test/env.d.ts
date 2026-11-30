@@ -4,6 +4,8 @@ declare namespace Cloudflare {
     ASSETS: Fetcher;
     DATA: R2Bucket;
     DATA_SOURCE: string;
+    JOBS: R2Bucket;
+    JOB_QUEUE: Queue<import("../src/jobs").JobMessage>;
   }
 }
 

@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import fixtures from "virtual:index-fixture";
 
-import app from "../src/index";
+import { app } from "../src/index";
 
 beforeAll(async () => {
   await Promise.all(
