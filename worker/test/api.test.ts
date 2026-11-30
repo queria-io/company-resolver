@@ -15,7 +15,7 @@ describe("API の共通の決めごと", () => {
     for (const url of urls) {
       const body = (await (await app.request(url, {}, env)).json()) as { source: unknown };
       expect(body.source).toEqual({
-        dataset: "company_resolver",
+        dataset: "queria/company_resolver",
         version: "local",
         attribution: [HOUJIN_ATTRIBUTION],
       });

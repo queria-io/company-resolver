@@ -71,7 +71,7 @@ const schemas = {
     type: "object",
     required: ["dataset", "version", "attribution"],
     properties: {
-      dataset: str("索引のデータセット (Queria の company_resolver)"),
+      dataset: str("索引のデータセット (所有者/名前。queria/company_resolver)"),
       version: nstr("結果に使った索引のバージョン (データセットのバージョンの ID)"),
       attribution: {
         type: "array",
