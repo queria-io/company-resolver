@@ -1,0 +1,8 @@
+version: 2
+
+models:
+  - name: autocomplete_dense
+    access: public
+    columns:
+      - name: prefix
+        data_type: varchar

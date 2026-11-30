@@ -14,3 +14,5 @@ models:
         data_type: varchar
       - name: lg_code
         data_type: varchar
+      - name: furigana
+        data_type: varchar

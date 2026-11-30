@@ -1,0 +1,18 @@
+version: 2
+
+models:
+  - name: autocomplete_leaf
+    access: public
+    columns:
+      - name: leaf
+        data_type: varchar
+      - name: key
+        data_type: varchar
+      - name: kind
+        data_type: varchar
+      - name: corporate_number
+        data_type: varchar
+      - name: name
+        data_type: varchar
+      - name: lg_code
+        data_type: varchar
