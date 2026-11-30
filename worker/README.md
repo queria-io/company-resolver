@@ -43,7 +43,17 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに c
 
 結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
 
-`/v1/*` は IP ごとに 1 分 300 回まで（`wrangler.jsonc` の `ratelimits`）。
+`/v1/*` は IP ごとに 1 分 300 回まで。`/v1/autocomplete` は 1 文字打つごとに呼ばれるので、別に 1 分 600 回まで数える（`AUTOCOMPLETE_LIMITER`）。上限は `wrangler.jsonc` の `ratelimits`。
+
+どの応答も、本文の `source` に出典を付ける（`dataset`・`version`・`attribution`）。`version` は結果に使った索引のバージョン（データセットのバージョンの ID）、`attribution` は出典と加工した旨の表示で、結果を公開するときは一緒に表示する。ジョブの結果の CSV では、ヘッダーの `X-Data-Version` と `X-Attribution`（URL エンコードしてカンマ区切り）に出す。
+
+エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_parameter`（400）・`not_found`（404、無いパスも）・`job_running`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。
+
+仕様書は `/openapi.json`、人が読む形は `/docs`（`/` は `/docs` へ転送する）。中身は `src/openapi.ts` に書き、`test/api.test.ts` が経路と仕様書のパスがそろっていることを確認する。
+
+## API の互換性
+
+API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セマンティックバージョニングで付け、1.0.0 より前は互換性を約束しない。応答の項目・エラーの形・`code` の意味を変えるときは、1.0.0 より前でも [GitHub Releases](https://github.com/queria-io/company-resolver/releases) に書く。照合の結果は、データの毎日の更新と照合の改善で変わる。
 
 ## 索引
 

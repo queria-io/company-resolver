@@ -9,7 +9,9 @@ import type { Answer } from "../src/forward";
 const forward = async (query: Record<string, string>): Promise<Answer> => {
   const res = await app.request(`/v1/forward?${new URLSearchParams(query)}`, {}, env);
   expect(res.status).toBe(200);
-  return res.json();
+  // 出典は別のテストで確かめる。ここでは照合の結果だけを比べる
+  const { source: _source, ...answer } = (await res.json()) as Answer & { source: unknown };
+  return answer;
 };
 
 describe("/v1/forward", () => {
@@ -385,7 +387,9 @@ describe("/v1/forward/batch", () => {
   it("name の無い問い合わせがあれば、その位置を示して 400", async () => {
     const res = await batch({ queries: [{ name: "クエリア" }, { address: "東京都" }] });
     expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toContain("queries[1]");
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("invalid_parameter");
+    expect(body.error.message).toContain("queries[1]");
   });
 
   it("address が長すぎれば 400", async () => {
