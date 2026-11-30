@@ -26,7 +26,7 @@ describe("API の共通の決めごと", () => {
     const bad = await app.request("/v1/forward", {}, env);
     expect(bad.status).toBe(400);
     expect(await bad.json()).toEqual({
-      error: { code: "invalid_parameter", message: "name は必須です" },
+      error: { code: "invalid_request", message: "name は必須です" },
     });
     const missing = await app.request("/v1/unknown", {}, env);
     expect(missing.status).toBe(404);

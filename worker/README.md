@@ -47,7 +47,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに c
 
 どの応答も、本文の `source` に出典を付ける（`dataset`・`version`・`attribution`）。`version` は結果に使った索引のバージョン（データセットのバージョンの ID）、`attribution` は出典と加工した旨の表示で、結果を公開するときは一緒に表示する。ジョブの結果の CSV では、ヘッダーの `X-Data-Version` と `X-Attribution`（URL エンコードしてカンマ区切り）に出す。
 
-エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_parameter`（400）・`not_found`（404、無いパスも）・`job_running`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。
+エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`job_running`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。
 
 仕様書は `/openapi.json`、人が読む形は `/docs`（`/` は `/docs` へ転送する）。中身は `src/openapi.ts` に書き、`test/api.test.ts` が経路と仕様書のパスがそろっていることを確認する。
 
