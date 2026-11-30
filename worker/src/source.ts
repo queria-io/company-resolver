@@ -14,7 +14,7 @@ export type StoreAt = (prefix: string) => Store;
 //   - 「…/」: FDL のデータセット (Queria の company_resolver)。refs/heads/main が指すバージョンの
 //     tables.json (テーブルごとのファイル一覧) から引く。毎月の Sync で main が進めば、デプロイなしで読む先が切り替わる
 //   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.company": ["reverse/company/shard=001/a.parquet"], … } }。
-//     パスは目録からの相対。テストと、セルフホストで自分の Parquet を読ませるときに使う
+//     パスは目録からの相対。テストで使う
 
 /** Worker が読むテーブル (スキーマ.テーブル)。dbt のモデル (models/) と同じ名前 */
 export const TABLES = ["reverse.company"] as const;
