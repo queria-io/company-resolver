@@ -29,6 +29,10 @@
 - 経済産業省 gBizINFO（企業の URL）
 - 総務省 市外局番の一覧（電話番号から地域を絞り込む）
 
+## このリポジトリ
+
+Queria が運用する company-resolver.queria.io の API と索引のソースです。
+
 ## ライセンス
 
 [MIT](LICENSE)
