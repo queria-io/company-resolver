@@ -8,7 +8,13 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 
 import { type AssetLog, assetFiles, loadVersion, rowReader } from "./assets";
-import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, sourceHeaders, sourceOf } from "./attribution";
+import {
+  EDINET_ATTRIBUTION,
+  HOUJIN_ATTRIBUTION,
+  INVOICE_ATTRIBUTION,
+  sourceHeaders,
+  sourceOf,
+} from "./attribution";
 import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
 import { forward, forwardMany, type Input, loadCities } from "./forward";
 import {
@@ -187,7 +193,10 @@ app.get("/v1/autocomplete", async (c) => {
   const { read, log, version } = assets(c.env.ASSETS);
   const candidates = await autocomplete(read, await loadCities(read), name, limit);
   await assetHeaders(c, log, version);
-  return c.json({ candidates, source: forwardSource(await version) });
+  return c.json({
+    candidates,
+    source: sourceOf(await version, [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]),
+  });
 });
 
 /** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */

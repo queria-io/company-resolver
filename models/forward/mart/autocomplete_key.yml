@@ -6,6 +6,8 @@ models:
     columns:
       - name: corporate_number
         data_type: varchar
+      - name: edinet_capital
+        data_type: integer
       - name: key
         data_type: varchar
       - name: kind

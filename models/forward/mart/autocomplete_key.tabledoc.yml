@@ -5,12 +5,16 @@ description: |-
 
   - 1 社に、商号の本体、先頭の「〜法人」（一般社団法人・医療法人社団など）を除いた商号の本体、フリガナの 3 つまで持ちます
   - 商号の本体と同じ規則で正規化し、平仮名を片仮名にしています
+  - 候補を並べるのに使う、EDINET の提出者の資本金を持ちます
 topics:
   - 法人番号
-sources: [houjin-bangou]
+sources: [houjin-bangou, edinet]
 columns:
   - name: corporate_number
     title: 法人番号
+  - name: edinet_capital
+    title: EDINET の提出者の資本金
+    description: "EDINET コードリストの資本金（百万円）。法人番号のある内国法人の提出者だけ。資本金の無い提出者は 0、提出者でない法人は NULL"
   - name: key
     title: 文字列
     description: "正規化した商号の本体かフリガナ"

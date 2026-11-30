@@ -331,7 +331,7 @@ export const openapi = {
       get: {
         summary: "商号の途中までの入力から法人の候補を返す",
         description:
-          "前方一致する現存の法人を返す。平仮名・片仮名のフリガナでも引ける。前方一致する法人が limit に足りなければ正引きの候補で埋める",
+          "前方一致する現存の法人を返す。前半（limit の半分を切り上げた件数）までは EDINET の提出者を資本金の大きい順に、残りは一致した文字列の短い順に並べる。平仮名・片仮名のフリガナでも引ける。前方一致する法人が limit に足りなければ正引きの候補で埋める",
         parameters: [
           nameParam,
           query("limit", { type: "integer", minimum: 1, maximum: 20, default: 10 }, "返す候補の数"),

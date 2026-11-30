@@ -133,6 +133,23 @@ def invoice_source(path: Path) -> None:
                 [INVOICE_AS_OF])
 
 
+# EDINET の提出者 (法人番号, 資本金)。候補の検索で、提出者を前に資本金の大きい順に並べるのを試す。
+# 同じ接頭辞に提出者を 2 社ずつ置き (クエリア商事と有限会社クエリア、茨城県交通サービスと茨城県交通)、資本金の向きも試す
+EDINET_FILERS = [("1000000000004", 100), ("1000000000005", 50), ("1000000000016", 500), ("1000000000014", 50)]
+
+
+def edinet_source(path: Path) -> None:
+    """EDINET のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
+    con = duckdb.connect()
+    con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS e (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE TABLE e.mart_companies (edinet_code VARCHAR, submitter_type VARCHAR, corporate_number VARCHAR, capital BIGINT)")
+    con.executemany("INSERT INTO e.mart_companies VALUES (?, '内国法人・組合', ?, ?)",
+                    [(f"E{i:05d}", n, capital) for i, (n, capital) in enumerate(EDINET_FILERS)])
+    # 法人番号の無い提出者 (個人など) と、資本金の単位が違うことのある外国法人 (どちらも使わない)
+    con.execute("INSERT INTO e.mart_companies VALUES ('E99999', '個人（組合発行者を除く）', NULL, 1000)")
+    con.execute("INSERT INTO e.mart_companies VALUES ('E99998', '外国法人・組合', '1000000000002', 100000)")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -140,11 +157,14 @@ def main() -> None:
         source(tmp / "houjin")
         (tmp / "invoice").mkdir()
         invoice_source(tmp / "invoice")
+        (tmp / "edinet").mkdir()
+        edinet_source(tmp / "edinet")
         shutil.rmtree(FIXTURE, ignore_errors=True)
         env = {
             **os.environ,
             "HOUJIN_BANGOU": f"ducklake:{tmp}/houjin/catalog.sqlite",
             "INVOICE_ISSUERS": f"ducklake:{tmp}/invoice/catalog.sqlite",
+            "EDINET": f"ducklake:{tmp}/edinet/catalog.sqlite",
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }

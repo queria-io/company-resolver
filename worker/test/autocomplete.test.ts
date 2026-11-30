@@ -20,17 +20,18 @@ const suggest = async (name: string, limit?: number) => {
 };
 
 describe("/v1/autocomplete", () => {
-  it("法人の多い接頭辞は、前もって並べた候補を文字列の短い順に返す", async () => {
+  it("法人の多い接頭辞は、前もって並べた候補を EDINET の提出者、文字列の短い順に返す", async () => {
     const { res, body } = await suggest("クエ");
     expect(res.status).toBe(200);
     expect(body.candidates.map((c) => c.name)).toEqual([
-      "株式会社クエリア",
-      "株式会社クエリア",
-      "株式会社クエリア",
-      "有限会社クエリア",
+      // 提出者を資本金の大きい順 (クエリア商事 100、有限会社クエリア 50)
       "クエリア商事株式会社",
+      "有限会社クエリア",
+      "株式会社クエリア",
+      "株式会社クエリア",
+      "株式会社クエリア",
     ]);
-    expect(body.candidates[0]).toMatchObject({
+    expect(body.candidates[2]).toMatchObject({
       corporate_number: "1000000000001",
       furigana: "クエリア",
       street_number: "1-1",
@@ -42,14 +43,30 @@ describe("/v1/autocomplete", () => {
   });
 
   it("入力と全体で一致した商号は exact と示す", async () => {
-    const { body } = await suggest("クエリア", 1);
+    const { body } = await suggest("キヤリアバンク", 1);
     expect(body.candidates).toHaveLength(1);
     expect(body.candidates[0].evidence).toEqual({ name: "exact" });
   });
 
-  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を先に返す", async () => {
+  it("EDINET の提出者は前半 (半分を切り上げた件数) までにし、残りは提出者でない法人も短い順に並べる", async () => {
+    // 提出者は 2 社あるが、limit 2 では 1 社までにして、入力と全体で一致する株式会社クエリアを落とさない
+    const { body } = await suggest("クエリア", 2);
+    expect(body.candidates.map((c) => [c.name, c.evidence])).toEqual([
+      ["クエリア商事株式会社", { name: "prefix" }],
+      ["株式会社クエリア", { name: "exact" }],
+    ]);
+  });
+
+  it("外国法人の提出者は資本金の単位が違うことがあるので、提出者として並べない", async () => {
+    const { body } = await suggest("クエ");
+    // 1000000000002 (府中市の株式会社クエリア) は外国法人の行にだけある
+    expect(body.candidates.findIndex((c) => c.corporate_number === "1000000000002")).toBe(3);
+  });
+
+  it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を、EDINET の提出者を先に返す", async () => {
     const { body } = await suggest("茨城県交通");
-    expect(prefixed(body)).toEqual(["茨城県交通株式会社", "茨城県交通サービス株式会社"]);
+    // どちらも提出者で、資本金の大きい茨城県交通サービス (500) を茨城県交通 (50) より先に並べる
+    expect(prefixed(body)).toEqual(["茨城県交通サービス株式会社", "茨城県交通株式会社"]);
     expect(prefixed((await suggest("茨城県交通サ")).body)).toEqual(["茨城県交通サービス株式会社"]);
   });
 
