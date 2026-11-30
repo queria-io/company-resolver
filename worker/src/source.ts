@@ -1,7 +1,7 @@
 import {
   type DataFile,
-  open,
-  refreshing,
+  openRef,
+  type Ref,
   type Store,
   tableFiles,
   type Version,
@@ -51,28 +51,43 @@ export const fromVersion = (at: StoreAt, root: string, version: Version): Index 
   tables: byTable((t) => tableFiles(version, t) ?? []),
 });
 
-const load = async (at: StoreAt, source: string): Promise<Index> => {
-  if (source.endsWith(".json")) {
-    return fromManifest(at, source, JSON.parse(await getText(at, source)) as Manifest);
-  }
-  return fromVersion(at, source, await open(at(source), "refs/heads/main"));
-};
-
-/** 読む先を覚えておく時間。Sync のあと、遅くともこれだけたてば新しいバージョンを読む */
-const TTL_MS = 5 * 60 * 1000;
-const loaders = new Map<string, () => Promise<Index>>();
+const manifests = new Map<string, Promise<Index>>();
+const mains = new Map<string, { ref: Ref; last?: { id: string; index: Index } }>();
 
 /**
- * 置き場の索引のファイル一覧。問い合わせのたびに R2 を読まないよう、TTL_MS のあいだ覚えておく。
- * 読み直しに失敗したら前の一覧を使い続ける (refs を読めない一時の失敗で止めない)
+ * 置き場の索引のファイル一覧。覚えている refs/heads/main のバージョンですぐ答え、refs は waitUntil で裏で読み直す。
+ * Sync で main が進めば次の問い合わせから新しいバージョンを読み、読み直しに失敗したら前の一覧を使い続ける。
+ * 目録 (….json) はテストで使い、中身は変わらないので isolate の中で 1 回だけ読む
  */
-export const loadIndex = (at: StoreAt, source: string): Promise<Index> => {
-  let loader = loaders.get(source);
-  if (!loader) {
-    loader = refreshing(() => load(at, source), TTL_MS, { onError: console.error });
-    loaders.set(source, loader);
+export const loadIndex = async (
+  at: StoreAt,
+  source: string,
+  waitUntil: (p: Promise<unknown>) => void = () => {},
+): Promise<Index> => {
+  if (source.endsWith(".json")) {
+    let found = manifests.get(source);
+    if (!found) {
+      const read = getText(at, source).then((t) =>
+        fromManifest(at, source, JSON.parse(t) as Manifest),
+      );
+      read.catch(() => manifests.delete(source));
+      manifests.set(source, read);
+      found = read;
+    }
+    return found;
   }
-  return loader();
+  let entry = mains.get(source);
+  if (!entry) {
+    entry = { ref: openRef(at(source), "refs/heads/main") };
+    mains.set(source, entry);
+  }
+  const main = entry;
+  const v = await main.ref.current();
+  waitUntil(main.ref.refresh().catch(console.error));
+  if (main.last?.id === v.record.id) return main.last.index;
+  const index = fromVersion(at, source, v);
+  main.last = { id: v.record.id, index };
+  return index;
 };
 
 /** テーブルのファイルのうち、パスの「shard=値/」が shard のもの */

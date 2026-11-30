@@ -314,10 +314,14 @@ app.get("/v1/reverse", async (c) => {
     return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
   }
   const log = { reads: 0, bytes: 0 };
-  const lookup = await openLookup(c.env, (bytes) => {
-    log.reads += 1;
-    log.bytes += bytes;
-  });
+  const lookup = await openLookup(
+    c.env,
+    (bytes) => {
+      log.reads += 1;
+      log.bytes += bytes;
+    },
+    (p) => c.executionCtx.waitUntil(p),
+  );
   const company = await lookup.company(corporateNumber);
   c.header("X-R2-Reads", String(log.reads));
   c.header("X-R2-Bytes", String(log.bytes));
