@@ -17,7 +17,9 @@ POST /v1/forward/batch
 {"queries": [{"name": "株式会社クエリア", "address": "東京都千代田区"}, {"name": "クエリア商事株式会社", "limit": 3}]}
 ```
 
-逆引きは法人番号から、その法人の今の状態を返す。商号・フリガナ・法人種別・所在地・lg_code・法人番号の指定年月日に加え、`status`（`active` / `closed`）、閉鎖日と閉鎖の事由、合併の承継先の法人番号、旧商号（`former_names`）と旧所在地（`former_addresses`）を返す。閉鎖した法人も引ける。無ければ 404。旧商号と旧所在地は、法人番号のデータセットが変更履歴を持つ分だけ入る。
+逆引きは法人番号から、その法人の今の状態を返す。商号・フリガナ・法人種別・所在地・lg_code・法人番号の指定年月日に加え、`status`（`active` / `closed`）、閉鎖日と閉鎖の事由、合併の承継先の法人番号、旧商号（`former_names`）と旧所在地（`former_addresses`）、適格請求書発行事業者の登録（`invoice`）を返す。閉鎖した法人も引ける。無ければ 404。旧商号と旧所在地は、法人番号のデータセットが変更履歴を持つ分だけ入る。
+
+`invoice` は登録番号（`registration_number`）、状態（`status`: `registered` 登録中・`scheduled` 登録の日が未到来・`expired` 失効・`revoked` 取消）、登録年月日・失効年月日・取消年月日と、状態の時点（`as_of`、国税庁の全件データの作成日）。登録したことのない法人は `null`。
 
 ```
 GET /v1/reverse?corporate_number=1180301018771
@@ -31,11 +33,21 @@ GET /v1/reverse?corporate_number=1180301018771
 GET /v1/autocomplete?name=クエリア&limit=10
 ```
 
+大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで、超えると 413）を渡すと、ジョブの ID と進捗を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`、見出しの列の誤りで 400 になった要求は数えない）。
+
+```
+POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
+GET  /v1/jobs/{id}          # status（running / done）・rows・processed_rows・expires_at
+GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに corporate_number・status・same_name_count・resolved_name・prefecture・city・lg_code・name_evidence を追加した CSV（UTF-8、BOM 付き）
+```
+
+結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
+
 `/v1/*` は IP ごとに 1 分 300 回まで（`wrangler.jsonc` の `ratelimits`）。
 
 ## 索引
 
-リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎月 `.github/workflows/sync.yml` が法人番号のデータセットから作り直す。
+リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎月 `.github/workflows/sync.yml` が法人番号のデータセット（`houjin_bangou`）と適格請求書発行事業者のデータセット（`invoice_issuers`、逆引きの `invoice` だけ）から作り直す。
 
 ### 正引き（静的アセット）
 
@@ -78,3 +90,12 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 Cloudflare の Workers Builds が、`main` に入った変更を、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから `npx wrangler deploy` で本番（`queria-company-resolver`）にデプロイする。PR をマージすると本番に出る。`main` 以外のブランチへの push は `npx wrangler versions upload` で、本番に出さないバージョン（プレビューの URL）だけを作る。どちらもルートは `worker/`。
 
 データセットの main が進んだとき（毎月の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが Workers Builds の deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、main をビルドし直してデプロイする。
+
+`/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。入力と結果は R2 のライフサイクルの規則で 7 日後に消す（`src/jobs.ts` の `RETENTION_DAYS` と同じ日数）。
+
+```bash
+npx wrangler r2 bucket create queria-company-resolver-jobs
+npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs expire-jobs jobs/ --expire-days 7
+npx wrangler queues create company-resolver-jobs
+npx wrangler queues create company-resolver-jobs-dlq
+```

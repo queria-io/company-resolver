@@ -34,3 +34,5 @@ models:
         data_type: struct(name varchar, until date)[]
       - name: former_addresses
         data_type: struct(prefecture varchar, city varchar, street_number varchar, lg_code varchar, until date)[]
+      - name: invoice
+        data_type: struct(registration_number varchar, status varchar, registration_date date, expire_date date, disposal_date date, as_of date)

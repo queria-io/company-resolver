@@ -2,7 +2,7 @@
 
 usage (リポジトリの直下で): uv run python worker/test/make-fixture.py
 
-本番と同じ dbt のモデルを、法人番号のデータセットの代わりに手元のカタログ (下の架空の法人) に向けて流す。
+本番と同じ dbt のモデルを、法人番号と適格請求書発行事業者のデータセットの代わりに手元のカタログ (下の架空の法人) に向けて流す。
 - 逆引き: Parquet と、そのファイルの一覧 test/fixture/manifest.json (Worker は目録から読む。src/source.ts)
 - 正引き: 静的アセットに置くファイル test/fixture/assets/ (本番と同じく scripts/build-data.mjs が分けて置く)
 法人は架空のもの。並びと規則を試すために、同じ商号を別の市区町村に置いている
@@ -109,16 +109,42 @@ def source(path: Path) -> None:
             correct = CASE WHEN history_seq > 1 AND corporate_number IN ? THEN '1' ELSE '0' END
     """, [list(CORRECTED), list(CORRECTED)])
 
+# 適格請求書発行事業者の登録 (法人番号, 登録年月日, 失効年月日, 取消年月日)。配布ファイルの作成日は INVOICE_AS_OF
+INVOICE_AS_OF = date(2026, 11, 1)
+INVOICES = [
+    ("1000000000001", date(2023, 10, 1), None, None),
+    ("1000000000004", date(2023, 10, 1), date(2025, 3, 31), None),
+    ("1000000000009", date(2023, 10, 1), None, date(2024, 6, 30)),
+]
+
+
+def invoice_source(path: Path) -> None:
+    """適格請求書発行事業者のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
+    con = duckdb.connect()
+    con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS i (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("""
+        CREATE TABLE i.issuers (registration_number VARCHAR, corporate_number VARCHAR, registration_date DATE,
+            disposal_date DATE, expire_date DATE, file_date DATE)
+    """)
+    con.executemany("INSERT INTO i.issuers VALUES (?, ?, ?, ?, ?, ?)",
+                    [(f"T{n}", n, reg, disposal, expire, INVOICE_AS_OF) for n, reg, expire, disposal in INVOICES])
+    # 人格のない社団等は法人番号を持たない
+    con.execute("INSERT INTO i.issuers VALUES ('T9000000000001', NULL, DATE '2023-10-01', NULL, NULL, ?)",
+                [INVOICE_AS_OF])
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "houjin").mkdir()
         source(tmp / "houjin")
+        (tmp / "invoice").mkdir()
+        invoice_source(tmp / "invoice")
         shutil.rmtree(FIXTURE, ignore_errors=True)
         env = {
             **os.environ,
             "HOUJIN_BANGOU": f"ducklake:{tmp}/houjin/catalog.sqlite",
+            "INVOICE_ISSUERS": f"ducklake:{tmp}/invoice/catalog.sqlite",
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }

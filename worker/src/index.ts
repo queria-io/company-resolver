@@ -9,6 +9,16 @@ import { HTTPException } from "hono/http-exception";
 import { type AssetLog, assetFiles, loadVersion, rowReader } from "./assets";
 import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
 import { forward, forwardMany, type Input, loadCities } from "./forward";
+import {
+  consumeJobs,
+  createJob,
+  isJobId,
+  type JobMessage,
+  jobStatus,
+  loadJob,
+  MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
+  resultStream,
+} from "./jobs";
 import { isCorporateNumber, reverse } from "./reverse";
 import { loadIndex } from "./source";
 
@@ -23,6 +33,12 @@ export type Env = {
   LIMITER?: RateLimit;
   /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
   BATCH_LIMITER?: RateLimit;
+  /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
+  JOBS: R2Bucket;
+  /** 大きな CSV の照合のセグメントとチャンクを積むキュー */
+  JOB_QUEUE: Queue<JobMessage>;
+  /** IP ごとの、ジョブを作る回数の上限。テストでは無い */
+  JOB_LIMITER?: RateLimit;
 };
 
 const MAX_LIMIT = 20;
@@ -190,6 +206,50 @@ app.get("/v1/forward/batch", async (c) => {
   );
 });
 
+// 大きな CSV を非同期に照合する。本文に CSV (見出しの行が必要) を渡す。name_column (既定 name) が企業名、
+// address_column (既定 address、無ければ住所なし) が住所の列。encoding は utf-8 (既定) か shift_jis
+app.post("/v1/jobs", async (c) => {
+  const length = Number(c.req.header("content-length") ?? 0);
+  if (length > MAX_JOB_BODY_BYTES) return c.json({ error: "CSV が大きすぎます" }, 413);
+  const encoding = c.req.query("encoding") ?? "utf-8";
+  if (!["utf-8", "shift_jis"].includes(encoding)) {
+    return c.json({ error: "encoding は utf-8 か shift_jis にしてください" }, 400);
+  }
+  const body = c.req.raw.body;
+  if (!body) return c.json({ error: "本文に CSV を渡してください" }, 400);
+  const ip = c.req.header("cf-connecting-ip");
+  const limiter = c.env.JOB_LIMITER;
+  const job = await createJob(c.env, body, {
+    encoding,
+    nameColumn: c.req.query("name_column") ?? "name",
+    addressColumn: c.req.query("address_column"),
+    // 回数は見出しを確かめたあとに数える (列の名前の誤りで回数を使わない)
+    limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
+  });
+  if ("error" in job) return c.json({ error: job.error }, job.status);
+  return c.json(await jobStatus(c.env, job), 202);
+});
+
+app.get("/v1/jobs/:id", async (c) => {
+  const id = c.req.param("id");
+  const job = isJobId(id) ? await loadJob(c.env, id) : null;
+  if (!job) return c.json({ error: "ジョブが見つかりません" }, 404);
+  return c.json(await jobStatus(c.env, job));
+});
+
+app.get("/v1/jobs/:id/result", async (c) => {
+  const id = c.req.param("id");
+  const job = isJobId(id) ? await loadJob(c.env, id) : null;
+  if (!job) return c.json({ error: "ジョブが見つかりません" }, 404);
+  if ((await jobStatus(c.env, job)).status !== "done") {
+    return c.json({ error: "照合が終わっていません" }, 409);
+  }
+  return c.body(resultStream(c.env, job), 200, {
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${id}.csv"`,
+  });
+});
+
 /**
  * 逆引きのファイルのフッターを拠点のキャッシュに置く。キーは置き場 (store) からのパスなので、置き場と索引のバージョンを
  * キャッシュのキーに含める (別の置き場の同じパスや、目録で同じパスに置き直したファイルのフッターを引かない)
@@ -219,4 +279,9 @@ app.get("/v1/reverse", async (c) => {
   return company ? c.json(company) : c.json({ error: "法人番号が見つかりません" }, 404);
 });
 
-export default app;
+export { app };
+
+export default {
+  fetch: app.fetch,
+  queue: (batch: MessageBatch<JobMessage>, env: Env) => consumeJobs(batch, env),
+} satisfies ExportedHandler<Env, JobMessage>;

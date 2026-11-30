@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import app from "../src/index";
+import { app } from "../src/index";
 
 type Body = {
   candidates: { corporate_number: string; name: string; city: string | null; evidence: object }[];
