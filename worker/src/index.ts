@@ -30,15 +30,16 @@ import {
 import { isCorporateNumber } from "./reverse";
 import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
+import { checkKey, type KeyCheckResult, type KeyService } from "./keys";
+
+type KeyTier = Extract<KeyCheckResult, { ok: true }>["tier"];
 
 /** DataEnv は逆引きの索引 (Parquet) の置き場 (src/lookup.ts) */
 export type Env = DataEnv & {
   /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
   ASSETS: Fetcher;
-  /** IP ごとの回数の上限。テストでは無い */
-  LIMITER?: RateLimit;
-  /** IP ごとの、候補の検索 (/v1/autocomplete) の回数の上限。テストでは無い */
-  AUTOCOMPLETE_LIMITER?: RateLimit;
+  /** API キーの照合と回数の上限 (src/keys.ts)。テストでは無い */
+  KEYS?: KeyService;
   /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
   BATCH_LIMITER?: RateLimit;
   /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
@@ -62,11 +63,17 @@ const MAX_ADDRESS_LENGTH = 200;
 /** /v1/forward/batch の本文の大きさの上限 (MAX_BATCH 件 × name と address の上限に余裕を足したもの) */
 const MAX_BATCH_BODY_BYTES = 64 * 1024;
 
-const app = new Hono<{ Bindings: Env }>();
+type AppEnv = { Bindings: Env; Variables: { tier: KeyTier } };
+
+const app = new Hono<AppEnv>();
 
 /** エラーの code。一度出したら意味を変えない */
 export type ErrorCode =
   | "invalid_request"
+  | "invalid_key"
+  | "key_suspended"
+  | "origin_not_allowed"
+  | "pro_required"
   | "not_found"
   | "job_running"
   | "payload_too_large"
@@ -75,6 +82,10 @@ export type ErrorCode =
 
 const ERROR_STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   invalid_request: 400,
+  invalid_key: 401,
+  key_suspended: 403,
+  origin_not_allowed: 403,
+  pro_required: 403,
   not_found: 404,
   job_running: 409,
   payload_too_large: 413,
@@ -112,14 +123,15 @@ app.use("/v1/forward", answerHead);
 app.use("/v1/forward/batch", answerHead);
 app.use("/v1/autocomplete", answerHead);
 
-// 鍵は呼んだ元の IP。上限は Cloudflare の拠点ごとに数えるので目安。候補の検索は 1 文字打つごとに呼ばれるので、
-// 別の上限 (AUTOCOMPLETE_LIMITER) で数える
+// API キーと Origin を照合し、回数の上限を数える (src/keys.ts)。索引を読む前に断る
 app.use("/v1/*", async (c, next) => {
-  const ip = c.req.header("cf-connecting-ip");
-  const limiter = c.req.path === "/v1/autocomplete" ? c.env.AUTOCOMPLETE_LIMITER : c.env.LIMITER;
-  if (limiter && ip && !(await limiter.limit({ key: ip })).success) {
-    return fail(c, "rate_limited", RATE_LIMITED);
+  if (c.req.method === "OPTIONS") return next();
+  const checked = await checkKey(c.env.KEYS, "company-resolver", c.req.raw);
+  if (!checked.ok) {
+    c.header("Cache-Control", "no-store");
+    return fail(c, checked.code, checked.message);
   }
+  c.set("tier", checked.tier);
   return next();
 });
 
@@ -153,11 +165,7 @@ const assets = (fetcher: Fetcher) => {
 const forwardSource = (version: string | null) => sourceOf(version, [HOUJIN_ATTRIBUTION]);
 
 /** 索引のバージョンと、読んだファイルの数と量 (計測用) */
-const assetHeaders = async (
-  c: Context<{ Bindings: Env }>,
-  log: AssetLog,
-  version: Promise<string | null>,
-) => {
+const assetHeaders = async (c: Context<AppEnv>, log: AssetLog, version: Promise<string | null>) => {
   c.header("X-Data-Version", (await version) ?? "");
   c.header("X-Asset-Reads", String(log.reads));
   c.header("X-Asset-Bytes", String(log.bytes));
@@ -190,7 +198,7 @@ app.get("/v1/autocomplete", async (c) => {
 });
 
 /** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */
-const forwardBatch = async (c: Context<{ Bindings: Env }>, queries: unknown) => {
+const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   if (!Array.isArray(queries) || queries.length === 0 || queries.length > MAX_BATCH) {
     return fail(c, "invalid_request", `1〜${MAX_BATCH} 件の問い合わせを渡してください`);
   }
@@ -265,6 +273,10 @@ const JOB_ERROR_CODE = {
 } as const satisfies Record<number, ErrorCode>;
 
 app.post("/v1/jobs", async (c) => {
+  // 大きな CSV の照合は Pro のキーだけ。照合しないとき (KEYS が無いテスト・手元) は通す
+  if (c.env.KEYS && c.get("tier") !== "pro") {
+    return fail(c, "pro_required", "CSV の一括照合は Pro の API キーで呼んでください");
+  }
   const length = Number(c.req.header("content-length") ?? 0);
   if (length > MAX_JOB_BODY_BYTES) return fail(c, "payload_too_large", "CSV が大きすぎます");
   const encoding = c.req.query("encoding") ?? "utf-8";

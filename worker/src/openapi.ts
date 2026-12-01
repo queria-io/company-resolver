@@ -25,7 +25,13 @@ const query = (name: string, schema: object, description: string, required = fal
 
 const ERRORS = {
   400: error("パラメータが不正 (code: invalid_request)"),
-  429: error("回数の上限を超えた (code: rate_limited)"),
+  401: error("API キーが正しくない (code: invalid_key)"),
+  403: error(
+    "キーが止められている (code: key_suspended) か、キーに登録していない Origin から呼んだ (code: origin_not_allowed)",
+  ),
+  429: error(
+    "回数の上限を超えた (code: rate_limited)。無料のキーは 1 分に 300 回・1 日 5 万回、Pro のキーは 1 分に 3,000 回、キーなしは IP アドレスごとに 1 分に 10 回・1 日 100 回",
+  ),
   500: error("サーバーの問題 (code: internal)"),
 };
 
@@ -54,6 +60,10 @@ const schemas = {
             type: "string",
             enum: [
               "invalid_request",
+              "invalid_key",
+              "key_suspended",
+              "origin_not_allowed",
+              "pro_required",
               "not_found",
               "job_running",
               "payload_too_large",
@@ -265,9 +275,10 @@ export const openapi = {
     title: "Queria Company Resolver",
     version: API_VERSION,
     description: [
-      "企業名・住所から法人番号を照合し、法人番号から法人の状態を返す無料の API。API キーは不要。",
+      "企業名・住所から法人番号を照合し、法人番号から法人の状態を返す API。",
+      "API キーを `key` のクエリか `Authorization: Bearer` で渡す。キーは [queria.io](https://queria.io/settings/developer-keys) でログインして発行する。ブラウザから呼ぶときは、呼び出し元の Origin をキーに登録する。",
       '結果を公開するときは `source.attribution` の出典も表示する。エラーは `{"error": {"code", "message"}}` の形で返す。',
-      "回数の上限は IP アドレスごと: `/v1/autocomplete` は 1 分に 600 回、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回、それ以外は合わせて 1 分に 300 回。",
+      "回数の上限はキーごとに、無料のキーが 1 分に 300 回・1 日 5 万回、Pro のキーが 1 分に 3,000 回。キーなしの試用は IP アドレスごとに 1 分に 10 回・1 日 100 回。ほかに IP アドレスごとに、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回まで。`POST /v1/jobs` は Pro のキーだけが使える。無料のキーで結果を公開するときは出典を表示する。",
       "`info.version` はセマンティックバージョニングで付ける。1.0.0 より前は互換性を約束しないが、変えるときは [GitHub Releases](https://github.com/queria-io/company-resolver/releases) に書く。照合の規則は [DESIGN.md](https://github.com/queria-io/company-resolver/blob/main/DESIGN.md)。",
     ].join("\n\n"),
   },
@@ -389,6 +400,9 @@ export const openapi = {
         responses: {
           202: json(ref("Job"), "作ったジョブ"),
           ...ERRORS,
+          403: error(
+            "Pro のキーでない (code: pro_required)。ほかにキーが止められている (code: key_suspended) か、キーに登録していない Origin から呼んだ (code: origin_not_allowed)",
+          ),
           413: error("CSV が大きすぎる (code: payload_too_large)"),
         },
       },
@@ -422,7 +436,14 @@ export const openapi = {
       },
     },
   },
-  components: { schemas },
+  components: {
+    schemas,
+    securitySchemes: {
+      ApiKeyQuery: { type: "apiKey", in: "query", name: "key" },
+      ApiKeyBearer: { type: "http", scheme: "bearer" },
+    },
+  },
+  security: [{ ApiKeyQuery: [] }, { ApiKeyBearer: [] }, {}],
 };
 
 export const DOCS_HTML = `<!doctype html>

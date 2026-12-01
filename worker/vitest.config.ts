@@ -42,6 +42,18 @@ export default defineConfig({
         bindings: { DATA_SOURCE: "fixture/manifest.json", DATA_URL: "" },
         r2Buckets: ["DATA"],
         serviceBindings: { GATEWAY: () => new Response(null, { status: 404 }) },
+        // 本番は queria.io の照合の Worker。テストはすべての呼び出しを Pro のキーとして通す
+        // (断る場合は test/keys.test.ts が KEYS を差し替えて試す)
+        workers: [
+          {
+            name: "queria-api-keys",
+            modules: true,
+            script: `import { WorkerEntrypoint } from "cloudflare:workers";
+export default class extends WorkerEntrypoint {
+  check() { return { ok: true, tier: "pro" }; }
+}`,
+          },
+        ],
         assets: { directory: join(FIXTURE_DIR, "assets"), binding: "ASSETS" },
       },
     }),
