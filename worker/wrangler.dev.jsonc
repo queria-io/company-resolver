@@ -1,6 +1,6 @@
 // 手元の開発用の設定 (pnpm dev)。本番は wrangler.jsonc
 // 逆引きの索引は data.queria.io を公開の URL から HTTP の Range で読む (上限は IP ごとに 1 分 300 回のファイルの読み)。
-// 正引きの索引は pnpm build:data で public/data/ に置く。ジョブの R2 とキューは wrangler dev が手元に作る
+// 正引きの索引は pnpm build:data で public/data/ に置く。ジョブの R2 とキュー、IP ごとの回数の上限は wrangler dev が手元に作る
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "queria-company-resolver-dev",
@@ -8,12 +8,32 @@
   "compatibility_date": "2025-12-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
   "r2_buckets": [{ "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs" }],
+  // 本番と同じく、失敗し続けたメッセージは dead letter のキューに移し、その consumer が行を error にする (src/jobs.ts)
   "queues": {
     "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs" }],
-    "consumers": [{ "queue": "company-resolver-jobs", "max_batch_size": 1, "max_retries": 3 }],
+    "consumers": [
+      {
+        "queue": "company-resolver-jobs",
+        "max_batch_size": 1,
+        "max_retries": 3,
+        "dead_letter_queue": "company-resolver-jobs-dlq",
+      },
+      { "queue": "company-resolver-jobs-dlq", "max_batch_size": 1, "max_retries": 100 },
+    ],
   },
   "vars": {
     "DATA_URL": "https://data.queria.io/",
     "DATA_SOURCE": "datasets/queria/company_resolver/",
   },
+  // 本番と同じ上限 (src/index.ts)
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "3001", "simple": { "limit": 300, "period": 60 } },
+    {
+      "name": "AUTOCOMPLETE_LIMITER",
+      "namespace_id": "3004",
+      "simple": { "limit": 600, "period": 60 },
+    },
+    { "name": "BATCH_LIMITER", "namespace_id": "3002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "JOB_LIMITER", "namespace_id": "3003", "simple": { "limit": 2, "period": 60 } },
+  ],
 }
