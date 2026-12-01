@@ -52,5 +52,5 @@
     // /v1/jobs でジョブを作る回数 (1 回に 10 万行まで)
     { "name": "JOB_LIMITER", "namespace_id": "3003", "simple": { "limit": 2, "period": 60 } },
   ],
-  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "observability": { "enabled": true, "head_sampling_rate": 1, "issues": { "enabled": true } },
 }
