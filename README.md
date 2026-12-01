@@ -2,7 +2,7 @@
 
 企業名・住所・電話番号・URL から、国税庁の法人番号を照合する API です。日本語名は「法人名寄せ API」です。法人番号とあわせて、本店所在地の地域コード（市区町村コード・町字 ID・国勢調査の小地域コード）を返します。
 
-このリポジトリは、Queria が運用する API（company-resolver.queria.io）のソースです。
+このリポジトリは、Queria が運用する API（company-resolver.queria.io）のソースです。自分の Cloudflare アカウントで同じ API を動かすこともできます（[セルフホスト](#セルフホスト)）。
 
 開発中です。照合の規則と応答の形は [DESIGN.md](DESIGN.md) にあります。
 
@@ -30,6 +30,28 @@
 - 金融庁 EDINET コードリスト（提出者の法人番号と資本金。候補の検索の並べ方に使う）
 - 経済産業省 gBizINFO（企業の URL）
 - 総務省 市外局番の一覧（電話番号から地域を絞り込む）
+
+## セルフホスト
+
+自分の Cloudflare アカウントの Worker として、同じ API を動かせます。Node.js と pnpm を使います。
+
+```bash
+cd worker
+pnpm install
+npx wrangler login
+npx wrangler r2 bucket create company-resolver-jobs
+npx wrangler queues create company-resolver-jobs
+npx wrangler queues create company-resolver-jobs-dlq
+pnpm build:data   # 正引きの索引を public/data/ に置く（data.queria.io から約 1.3 GB、数十分かかる）
+pnpm self-host
+```
+
+`https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/wrangler.self-host.jsonc`](worker/wrangler.self-host.jsonc) にあります。R2 のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
+
+- 逆引きの索引は Queria が公開しているデータセット（`https://data.queria.io/datasets/queria/company_resolver/`）から HTTP の Range で読みます。Queria の毎日の更新にそのまま追従します
+- 正引きの索引は、デプロイしたときの `pnpm build:data` の内容に固定されます。新しい法人を引くときは、`pnpm build:data` と `pnpm self-host` をもう一度実行します
+- data.queria.io の上限は IP アドレスごとに 1 分 300 回のデータファイルの読みです。足りないときは、Queria の API トークン（`qk_`）を secret の `QUERIA_TOKEN` に入れます（`npx wrangler secret put QUERIA_TOKEN -c wrangler.self-host.jsonc`）。上限がトークンごとに 1 分 3,000 回になります
+- API キーの照合は行いません。回数の上限は一括照合（`/v1/forward/batch`）と CSV の照合（`/v1/jobs`）の IP ごとの上限だけです。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 
 ## 開発
 

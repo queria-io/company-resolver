@@ -11,6 +11,8 @@ export type DataEnv = {
    */
   DATA_URL?: string;
   GATEWAY?: Fetcher;
+  /** Queria の API トークン (任意、secret)。公開の URL から読むとき (セルフホスト) に名乗り、data.queria.io の上限をトークンごとにする */
+  QUERIA_TOKEN?: string;
   /** テストの索引の置き場。DATA_URL が無いときに読む */
   DATA?: R2Bucket;
   /** 索引の置き場 (DATA_URL か DATA の下)。FDL のリポジトリ (「…/」) か目録 (「….json」)。src/source.ts */
@@ -28,12 +30,15 @@ const footers = (source: string, version: string) =>
   );
 
 const storeAt = (env: DataEnv): StoreAt => {
-  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway } = env;
+  const { DATA_URL: base, DATA: bucket, GATEWAY: gateway, QUERIA_TOKEN: token } = env;
   if (base) {
     const f = gateway
       ? (input: RequestInfo | URL, init?: RequestInit) => gateway.fetch(input, init)
       : undefined;
-    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined });
+    // サービスバインディングで読むときは名乗らない (Internal はトークンを見ない)
+    const headers: Record<string, string> =
+      !gateway && token ? { Authorization: `Bearer ${token}` } : {};
+    return (prefix) => httpStore(base + prefix, { fetch: f as typeof fetch | undefined, headers });
   }
   if (bucket) return (prefix) => r2Store(bucket, prefix);
   throw new Error("DATA_URL is not set");
