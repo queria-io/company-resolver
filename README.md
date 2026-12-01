@@ -31,6 +31,10 @@
 - 経済産業省 gBizINFO（企業の URL）
 - 総務省 市外局番の一覧（電話番号から地域を絞り込む）
 
+## 開発
+
+試験の実行、手元で API を動かす方法、開発への参加の手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
+
 ## ライセンス
 
 [MIT](LICENSE)

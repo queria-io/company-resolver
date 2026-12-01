@@ -1,0 +1,19 @@
+// 手元の開発用の設定 (pnpm dev)。本番は wrangler.jsonc
+// 逆引きの索引は data.queria.io を公開の URL から HTTP の Range で読む (上限は IP ごとに 1 分 300 回のファイルの読み)。
+// 正引きの索引は pnpm build:data で public/data/ に置く。ジョブの R2 とキューは wrangler dev が手元に作る
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "queria-company-resolver-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "r2_buckets": [{ "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs" }],
+  "queues": {
+    "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs" }],
+    "consumers": [{ "queue": "company-resolver-jobs", "max_batch_size": 1, "max_retries": 3 }],
+  },
+  "vars": {
+    "DATA_URL": "https://data.queria.io/",
+    "DATA_SOURCE": "datasets/queria/company_resolver/",
+  },
+}

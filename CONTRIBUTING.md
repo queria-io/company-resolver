@@ -1,0 +1,42 @@
+# 開発への参加
+
+不具合の報告と改善の提案は [Issues](https://github.com/queria-io/company-resolver/issues) で受け付けています。PR も歓迎します。
+
+## API（`worker/`）
+
+Node.js と pnpm を使います。
+
+```bash
+cd worker
+pnpm install
+pnpm test        # 試験。手元の小さな索引（test/fixture/）で動き、外に接続しない
+pnpm typecheck
+pnpm check       # oxlint と oxfmt
+```
+
+本物の索引で API を手元で動かすときは、正引きの索引を作ってから `pnpm dev` を実行します。`http://localhost:8787` で API が動きます。
+
+```bash
+pnpm build:data   # 正引きの索引を public/data/ に置く（data.queria.io から約 1.3 GB、数十分かかる）
+pnpm dev
+curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動車株式会社"
+```
+
+手元の設定は `worker/wrangler.dev.jsonc` です。逆引きの索引は `https://data.queria.io/datasets/queria/company_resolver/` から HTTP の Range で読みます。data.queria.io の上限は IP アドレスごとに 1 分 300 回のファイルの読みです。大きな CSV の照合（`/v1/jobs`）の R2 とキューは、`wrangler dev` が手元に作ります。
+
+## データセット（直下）
+
+索引は dbt で作ります（`models/`）。`worker/test/fixture/` の小さな索引は、リポジトリの直下で `uv run python worker/test/make-fixture.py` を実行して作り直します（[dataset-shared](https://github.com/queria-io/dataset-shared) を `shared/` に置きます）。
+
+次のものは、片方だけ変えないでください。
+
+- 商号の正規化: `macros/normalize.sql` と `worker/src/normalize.ts`
+- 正引きの表のファイルの分け方（`dbt_project.yml` の `vars` と `worker/scripts/build-data.mjs`）と `worker/src/forward.ts` の読み方
+- 逆引きの Parquet の列・並び・行グループ・ファイルの分け方と `worker/src/reverse.ts` の読み方
+
+公的データだけを使います。個人の情報（代表者名、個人事業主の電話番号など）は持ちません。
+
+## PR
+
+- コミットメッセージは [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/) で書きます
+- [DESIGN.md](DESIGN.md) の観点（精度・処理速度とメモリ使用量・データモデル・説明可能性）への影響を PR に書きます
