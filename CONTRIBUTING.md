@@ -9,7 +9,7 @@ Node.js と pnpm を使います。
 ```bash
 cd worker
 pnpm install
-pnpm test        # 試験。手元の小さな索引（test/fixture/）で動き、外に接続しない
+pnpm test        # テスト。手元の小さな索引（test/fixture/）を読み、外部のサービスに接続しない
 pnpm typecheck
 pnpm check       # oxlint と oxfmt
 ```
@@ -22,7 +22,7 @@ pnpm dev
 curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動車株式会社"
 ```
 
-手元の設定は `worker/wrangler.dev.jsonc` です。逆引きの索引は `https://data.queria.io/datasets/queria/company_resolver/` から HTTP の Range で読みます。data.queria.io の上限は IP アドレスごとに 1 分 300 回のファイルの読みです。大きな CSV の照合（`/v1/jobs`）の R2 とキューは、`wrangler dev` が手元に作ります。
+手元の設定は `worker/wrangler.dev.jsonc` です。逆引きの索引は `https://data.queria.io/datasets/queria/company_resolver/` から HTTP の Range で読みます。data.queria.io の上限は IP アドレスごとに 1 分 300 回のファイルの読みです。大きな CSV の照合（`/v1/jobs`）の R2 とキュー（dead letter のキューを含む）、IP ごとの回数の上限は、`wrangler dev` が手元に作ります。
 
 ## データセット（直下）
 
