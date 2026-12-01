@@ -24,6 +24,11 @@ describe("keyOf", () => {
     expect(keyOf(bearer)).toBe("qa_b");
     expect(keyOf(new Request("https://x.test/v1"))).toBeNull();
   });
+
+  it("Bearer でない Authorization は、キーなしにせずそのまま渡す", () => {
+    const token = { headers: { Authorization: "Token qa_b" } };
+    expect(keyOf(new Request("https://x.test/v1", token))).toBe("Token qa_b");
+  });
 });
 
 describe("キーの照合", () => {

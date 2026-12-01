@@ -127,7 +127,10 @@ app.use("/v1/autocomplete", answerHead);
 app.use("/v1/*", async (c, next) => {
   if (c.req.method === "OPTIONS") return next();
   const checked = await checkKey(c.env.KEYS, "company-resolver", c.req.raw);
-  if (!checked.ok) return fail(c, checked.code, checked.message);
+  if (!checked.ok) {
+    c.header("Cache-Control", "no-store");
+    return fail(c, checked.code, checked.message);
+  }
   c.set("tier", checked.tier);
   return next();
 });

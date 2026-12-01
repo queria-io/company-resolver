@@ -26,27 +26,33 @@ export interface KeyService {
   check(input: KeyCheck): Promise<KeyCheckResult>;
 }
 
-/** `key` の問い合わせを先に見て、無ければ `Authorization: Bearer` を見る */
+/**
+ * `key` の問い合わせを先に見て、無ければ `Authorization: Bearer` を見る。
+ * Bearer でない Authorization はそのまま渡し、照合で無効なキー (401) にする。キーなしの試用には落とさない
+ */
 export const keyOf = (request: Request): string | null => {
   const query = new URL(request.url).searchParams.get("key");
   if (query) return query;
-  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
-  return match?.[1] ?? null;
+  const auth = request.headers.get("authorization");
+  if (!auth) return null;
+  return /^Bearer\s+(\S+)$/i.exec(auth)?.[1] ?? auth;
 };
 
 export const checkKey = async (
   keys: KeyService | undefined,
   api: string,
   request: Request,
-): Promise<KeyCheckResult> =>
-  keys
-    ? keys.check({
-        api,
-        key: keyOf(request),
-        origin: request.headers.get("origin"),
-        ip: request.headers.get("cf-connecting-ip"),
-      })
-    : { ok: true, tier: "trial" };
+): Promise<KeyCheckResult> => {
+  if (!keys) return { ok: true, tier: "trial" };
+  // ここで待って、照合の失敗を呼び手の catch まで同じ Promise で届ける
+  const result = await keys.check({
+    api,
+    key: keyOf(request),
+    origin: request.headers.get("origin"),
+    ip: request.headers.get("cf-connecting-ip"),
+  });
+  return result;
+};
 
 /** 応答のキャッシュの鍵から外す問い合わせ。キーごとに同じ答えを別々に持たない */
 export const withoutKey = (url: URL): URL => {
