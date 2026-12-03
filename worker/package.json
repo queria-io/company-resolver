@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev -c wrangler.dev.jsonc",
+    "dev": "wrangler dev -c wrangler.self-host.jsonc",
+    "self-host": "wrangler deploy -c wrangler.self-host.jsonc",
     "build": "pnpm build:data",
     "build:data": "node scripts/build-data.mjs",
     "deploy": "pnpm build && wrangler deploy",
