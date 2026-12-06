@@ -186,6 +186,22 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
     });
   });
 
+  it("旧商号に一致する候補を上げても、住所が違えば候補のまま返す", async () => {
+    const name = "株式会社旧テスト工業";
+    const address = "大阪府大阪市北区";
+    const before = await run(name, address, ["candidate_weights"]);
+    const after = await run(name, address, []);
+    expect(before.candidates[0]?.corporate_number).toBe("1000000000008");
+    expect(after).toMatchObject({ status: "candidates", same_name_count: 0 });
+    expect(after.candidates[0]).toMatchObject({
+      corporate_number: "1000000000007",
+      former_name: name,
+      evidence: { name: "former", city: "mismatch" },
+    });
+    expect(after.candidates).toHaveLength(before.candidates.length);
+    expect(after.candidates).toEqual(expect.arrayContaining(before.candidates));
+  });
+
   it("former_name を外せば、旧商号では照合しない", async () => {
     const answer = await run("株式会社旧テスト工業", "東京都中央区", ["former_name"]);
     expect(answer.status).not.toBe("matched");
