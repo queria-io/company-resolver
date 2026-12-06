@@ -32,6 +32,7 @@ export const RULES = [
   "prefix_owner",
   "prefix_rank",
   "former_name",
+  "candidate_weights",
 ] as const;
 export type Rule = (typeof RULES)[number];
 
@@ -521,6 +522,23 @@ const ownerAnswer = (
   return answerOf(q, cityOf, status, picked.length, [...parents, ...others]);
 };
 
+/** 正引きで 1 社に絞れないときに使う、編集距離を単位とした候補順位の重み */
+const CANDIDATE_WEIGHTS = {
+  prefixDistance: 0.75,
+  cityMismatch: 1,
+  legalFormMismatch: 0.5,
+  exactFormerName: -0.25,
+};
+
+const candidateCost = (q: Query, r: Ranked & { legal: boolean }): number => {
+  const name = r.label === "prefix" ? CANDIDATE_WEIGHTS.prefixDistance : r.ed;
+  const city =
+    q.on("city_rank") && q.cityCodes.size > 0 && !r.cityOk ? CANDIDATE_WEIGHTS.cityMismatch : 0;
+  const legalForm = r.legal ? 0 : CANDIDATE_WEIGHTS.legalFormMismatch;
+  const formerName = r.ed === 0 && r.p.former ? CANDIDATE_WEIGHTS.exactFormerName : 0;
+  return name + city + legalForm + formerName;
+};
+
 /** bigram の索引で見つけた近い商号を候補に並べた応答 */
 const answerByFuzzy = (
   q: Query,
@@ -547,7 +565,7 @@ const answerByFuzzy = (
     idf,
     q.core,
   );
-  // city_rank: 住所の市区町村が違う候補は、商号の編集距離 2 つ分だけ後ろに並べる
+  // 照合判定と、同じ法人のどの商号を残すかには従来の比較順を使う。
   const penalty = (cityOk: boolean) => (cityOk || !q.on("city_rank") ? 0 : 2);
   // prefix_rank: 入力が商号の先頭と一致して後ろに文字が続く候補は、編集距離 1 として並べる。
   // 同じ順位の中では編集距離の短い候補を先にする
@@ -595,7 +613,14 @@ const answerByFuzzy = (
     : ranked.length > 0
       ? "candidates"
       : "not_found";
-  return answerOf(q, cityOf, status, sameCount, ranked);
+  const displayed =
+    status === "candidates" && q.on("candidate_weights")
+      ? ranked
+          .map((r) => ({ r, cost: candidateCost(q, r) }))
+          .sort((a, b) => a.cost - b.cost)
+          .map(({ r }) => r)
+      : ranked;
+  return answerOf(q, cityOf, status, sameCount, displayed);
 };
 
 /**
