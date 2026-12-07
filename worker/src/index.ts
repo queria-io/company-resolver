@@ -354,7 +354,8 @@ app.get("/v1/reverse", async (c) => {
 });
 
 // 証券コード (日本、4 桁か 5 桁) かティッカー (米国) から会社の ID を引く。country は JP (既定) か US
-app.get("/v1/securities/:code", async (c) => {
+// クラスの区切りを「/」で書いたティッカー (BRK/B) もパスに入るので、code は残りのパスをすべて取る
+app.get("/v1/securities/:code{.+}", async (c) => {
   const asked = (c.req.query("country") ?? "JP").toUpperCase();
   const country = COUNTRIES.find((k) => k === asked);
   if (!country) return fail(c, "invalid_request", "country は JP か US にしてください");

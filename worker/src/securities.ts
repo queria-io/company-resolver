@@ -33,8 +33,11 @@ export const securities = async (
   code: string,
   options: OpenOptions = {},
 ): Promise<Security[]> => {
+  const files = index.tables["reverse.security"];
+  // 表の無いバージョン (表を足す前の索引や、古いままのセルフホストのバケット) は、コードが無いとき (404) と区別してエラーにする
+  if (files.length === 0) throw new Error("reverse.security has no files");
   const rows = await Promise.all(
-    index.tables["reverse.security"].map(async (ref) => {
+    files.map(async (ref) => {
       const bytes = ref.bytes ?? (await sizeOf(index, ref.key, options.onRead));
       if (bytes === null) throw new Error(`not found: ${ref.key}`);
       const file = await openParquet(index.store, { ...ref, rows: 0, bytes }, options);

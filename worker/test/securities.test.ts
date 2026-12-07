@@ -70,6 +70,12 @@ describe("/v1/securities/{code}", () => {
     });
   });
 
+  it("「/」で区切ったティッカーはパスにそのまま書いても引く", async () => {
+    const res = await app.request("/v1/securities/BRK/B?country=US", {}, env);
+    expect(res.status).toBe(200);
+    expect((await res.json<{ code: string }>()).code).toBe("BRK-B");
+  });
+
   it("同じティッカーを 2 社が持つときは両方返す", async () => {
     const body = await (await get("DUP", "US")).json<{ companies: { id: string }[] }>();
     expect(body.companies.map((c) => c.id)).toEqual(["0000000001", "0000000002"]);
