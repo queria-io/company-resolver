@@ -1,9 +1,8 @@
-// セルフホストと手元の開発の設定。pnpm self-host で自分の Cloudflare アカウントにデプロイし、pnpm dev で手元で動かす。
+// セルフホストの設定。pnpm self-host で自分の Cloudflare アカウントにデプロイする。手元の開発 (pnpm dev) は wrangler.dev.jsonc
 // 本番 (company-resolver.queria.io) は wrangler.jsonc
-// 逆引きの索引は data.queria.io を公開の URL から HTTP の Range で読む (上限は IP ごとに 1 分 300 回のファイルの読み。
-// secret の QUERIA_TOKEN に Queria の API トークンを入れると、トークンごとに 1 分 3,000 回)。
+// 逆引きの索引は、自分の R2 バケット company-resolver-data を読む。pnpm mirror で data.queria.io から写す。
 // 正引きの索引は pnpm build:data で public/data/ に置く。API キーの照合 (KEYS) は置かない。
-// ジョブの R2 とキューは、pnpm dev では wrangler dev が手元に作り、セルフホストでは先に作っておく (README.md)
+// ジョブの R2 とキューは先に作っておく (README.md)
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "company-resolver",
@@ -11,7 +10,10 @@
   "compatibility_date": "2025-12-01",
   "workers_dev": true,
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
-  "r2_buckets": [{ "binding": "JOBS", "bucket_name": "company-resolver-jobs" }],
+  "r2_buckets": [
+    { "binding": "DATA", "bucket_name": "company-resolver-data" },
+    { "binding": "JOBS", "bucket_name": "company-resolver-jobs" },
+  ],
   // 本番と同じく、失敗し続けたメッセージは dead letter のキューに移し、その consumer が行を error にする (src/jobs.ts)
   "queues": {
     "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs" }],
@@ -26,7 +28,6 @@
     ],
   },
   "vars": {
-    "DATA_URL": "https://data.queria.io/",
     "DATA_SOURCE": "datasets/queria/company_resolver/",
   },
   // 本番と同じ上限 (src/index.ts)

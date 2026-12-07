@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev -c wrangler.self-host.jsonc",
+    "dev": "wrangler dev -c wrangler.dev.jsonc",
     "self-host": "wrangler deploy -c wrangler.self-host.jsonc",
+    "mirror": "uvx --from 'fdl-cli[s3]' fdl mirror https://data.queria.io/datasets/queria/company_resolver/ s3://${R2_BUCKET:-company-resolver-data}/datasets/queria/company_resolver/",
     "build": "pnpm build:data",
     "build:data": "node scripts/build-data.mjs",
     "deploy": "pnpm build && wrangler deploy",

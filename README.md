@@ -34,24 +34,40 @@
 
 ## セルフホスト
 
-自分の Cloudflare アカウントの Worker として、同じ API を動かせます。Node.js と pnpm を使います。
+自分の Cloudflare アカウントの Worker として、同じ API を動かせます。データは自分の R2 バケットに写して読みます。写すのは更新のときだけで、API を呼ぶたびに data.queria.io を読むことはありません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
 
 ```bash
 cd worker
 pnpm install
 npx wrangler login
+npx wrangler r2 bucket create company-resolver-data
 npx wrangler r2 bucket create company-resolver-jobs
 npx wrangler queues create company-resolver-jobs
 npx wrangler queues create company-resolver-jobs-dlq
-pnpm build:data   # 正引きの索引を public/data/ に置く（data.queria.io から約 1.3 GB、数十分かかる）
+```
+
+R2 の [API トークン](https://developers.cloudflare.com/r2/api/tokens/)（S3 互換）を作り、環境変数に入れます。
+
+```bash
+export AWS_ENDPOINT_URL=https://<アカウント ID>.r2.cloudflarestorage.com
+export AWS_ACCESS_KEY_ID=…
+export AWS_SECRET_ACCESS_KEY=…
+```
+
+索引を写して、デプロイします。
+
+```bash
+pnpm mirror       # 逆引きの索引を data.queria.io から自分のバケットに写す
+pnpm build:data   # 正引きの索引を public/data/ に置く（約 1.3 GB、数十分かかる）
 pnpm self-host
 ```
 
-`https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/wrangler.self-host.jsonc`](worker/wrangler.self-host.jsonc) にあります。R2 のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
+`https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/wrangler.self-host.jsonc`](worker/wrangler.self-host.jsonc) にあります。`company-resolver-jobs` のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
 
-- 逆引きの索引は Queria が公開しているデータセット（`https://data.queria.io/datasets/queria/company_resolver/`）から HTTP の Range で読みます。Queria の毎日の更新にそのまま追従します
-- 正引きの索引は、デプロイしたときの `pnpm build:data` の内容に固定されます。新しい法人を引くときは、`pnpm build:data` と `pnpm self-host` をもう一度実行します
-- data.queria.io の上限は IP アドレスごとに 1 分 300 回のデータファイルの読みです。足りないときは、Queria の API トークン（`qk_`）を secret の `QUERIA_TOKEN` に入れます（`npx wrangler secret put QUERIA_TOKEN -c wrangler.self-host.jsonc`）。上限がトークンごとに 1 分 3,000 回になります
+- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、`https://data.queria.io/datasets/queria/company_resolver/` の今のバージョンを `s3://company-resolver-data/datasets/queria/company_resolver/` に写します。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中で写せます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- `pnpm build:data` も data.queria.io を読みます。読むのはビルドのときだけで、API の呼び出しでは読みません。`pnpm mirror` と同じバージョンの索引を使うので、続けて実行します
+- Queria のデータは毎日更新されます。追従するのは必要なときだけで構いません。追従するときは `pnpm mirror`、`pnpm build:data`、`pnpm self-host` をもう一度実行します。写してあるファイルは飛ばすので、`pnpm mirror` は新しいファイルだけを写します。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- データの更新を引き受ける代わりに、API の呼び出しに Queria への依存も料金もありません
 - API キーの照合は行いません。回数の上限は一括照合（`/v1/forward/batch`）と CSV の照合（`/v1/jobs`）の IP ごとの上限だけです。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 
 ## 開発
