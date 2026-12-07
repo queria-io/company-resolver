@@ -145,12 +145,38 @@ def edinet_source(path: Path) -> None:
     """EDINET のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
     con = duckdb.connect()
     con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS e (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
-    con.execute("CREATE TABLE e.mart_companies (edinet_code VARCHAR, submitter_type VARCHAR, corporate_number VARCHAR, capital BIGINT)")
-    con.executemany("INSERT INTO e.mart_companies VALUES (?, '内国法人・組合', ?, ?)",
-                    [(f"E{i:05d}", n, capital) for i, (n, capital) in enumerate(EDINET_FILERS)])
-    # 法人番号の無い提出者 (個人など) と、資本金の単位が違うことのある外国法人 (どちらも使わない)
-    con.execute("INSERT INTO e.mart_companies VALUES ('E99999', '個人（組合発行者を除く）', NULL, 1000)")
-    con.execute("INSERT INTO e.mart_companies VALUES ('E99998', '外国法人・組合', '1000000000002', 100000)")
+    con.execute("""
+        CREATE TABLE e.mart_companies (edinet_code VARCHAR, submitter_type VARCHAR, corporate_number VARCHAR, capital BIGINT,
+            sec_code VARCHAR, filer_name VARCHAR)
+    """)
+    con.executemany("INSERT INTO e.mart_companies VALUES (?, '内国法人・組合', ?, ?, ?, ?)",
+                    [(f"E{i:05d}", n, capital, SEC_CODES.get(n), NAMES[n]) for i, (n, capital) in enumerate(EDINET_FILERS)])
+    # 法人番号の無い提出者 (個人など) と、資本金の単位が違うことのある外国法人 (どちらも使わない)。
+    # 個人は証券コードを持たせても、法人番号が無いので証券コードの表に載らない
+    con.execute("INSERT INTO e.mart_companies VALUES ('E99999', '個人（組合発行者を除く）', NULL, 1000, '99990', '個人')")
+    con.execute("INSERT INTO e.mart_companies VALUES ('E99998', '外国法人・組合', '1000000000002', 100000, NULL, '外国法人')")
+
+
+# 証券コード (EDINET コードリストの 5 桁)。英字を含む新しい形のコードも置く
+SEC_CODES = {"1000000000004": "99840", "1000000000016": "130A0"}
+NAMES = {c[0]: c[1] for c in COMPANIES}
+
+# 米国の提出者 (CIK, 会社名, ティッカー, 上場先)。同じティッカーを 2 社が持つ例と、クラスの付いたティッカーを置く
+US_COMPANIES = [
+    ("0000320193", "Apple Inc.", ["AAPL"], ["Nasdaq"]),
+    ("0001067983", "BERKSHIRE HATHAWAY INC", ["BRK-B", "BRK-A"], ["NYSE", "NYSE"]),
+    ("0000000001", "Example One", ["DUP"], ["NYSE"]),
+    ("0000000002", "Example Two", ["DUP"], ["Nasdaq"]),
+    ("0000000003", "No Ticker Inc", [], []),
+]
+
+
+def us_filings_source(path: Path) -> None:
+    """us_filings のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
+    con = duckdb.connect()
+    con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS u (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE TABLE u.companies (cik VARCHAR, name VARCHAR, tickers VARCHAR[], exchanges VARCHAR[])")
+    con.executemany("INSERT INTO u.companies VALUES (?, ?, ?, ?)", US_COMPANIES)
 
 
 def main() -> None:
@@ -162,12 +188,15 @@ def main() -> None:
         invoice_source(tmp / "invoice")
         (tmp / "edinet").mkdir()
         edinet_source(tmp / "edinet")
+        (tmp / "us").mkdir()
+        us_filings_source(tmp / "us")
         shutil.rmtree(FIXTURE, ignore_errors=True)
         env = {
             **os.environ,
             "HOUJIN_BANGOU": f"ducklake:{tmp}/houjin/catalog.sqlite",
             "INVOICE_ISSUERS": f"ducklake:{tmp}/invoice/catalog.sqlite",
             "EDINET": f"ducklake:{tmp}/edinet/catalog.sqlite",
+            "US_FILINGS": f"ducklake:{tmp}/us/catalog.sqlite",
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
@@ -189,9 +218,11 @@ def main() -> None:
 
 def write_manifest(con: duckdb.DuckDBPyConnection) -> None:
     """逆引きの表のファイルの一覧 (FIXTURE からの相対パス) を書く"""
-    rows = con.execute("SELECT data_file FROM ducklake_list_files('c', 'company', schema => 'reverse')").fetchall()
-    paths = sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
-    manifest = {"version": "local", "tables": {"reverse.company": paths}}
+    def files(table: str) -> list[str]:
+        rows = con.execute(f"SELECT data_file FROM ducklake_list_files('c', '{table}', schema => 'reverse')").fetchall()
+        return sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
+
+    manifest = {"version": "local", "tables": {"reverse.company": files("company"), "reverse.security": files("security")}}
     (FIXTURE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

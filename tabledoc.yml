@@ -2,19 +2,28 @@ $schema: https://tabledoc.queria.io/schemas/dataset/v1.json
 name: company_resolver
 title: 法人名寄せ用 索引
 description: |-
-  企業名から法人番号を照合するための索引と、法人番号から法人の状態・旧商号・旧所在地・適格請求書発行事業者の登録を引くためのテーブルです。Queria Company Resolver（company-resolver.queria.io）がこのテーブルを読みます。
+  企業名から法人番号を照合するための索引と、法人番号から法人の状態・旧商号・旧所在地・適格請求書発行事業者の登録を引くためのテーブル、証券コード（米国はティッカー）から会社の ID を引くテーブルです。Queria Company Resolver（company-resolver.queria.io）がこのテーブルを読みます。
 
-  出典：国税庁法人番号公表サイト（国税庁）、国税庁適格請求書発行事業者公表サイト（国税庁）、EDINET（金融庁）。Queria が加工したものです。国税庁のデータは公共データ利用規約（第1.0版）に準拠した利用条件のもとで再配布しています。最新性・正確性・完全性等が保証されたものではありません。
+  出典：国税庁法人番号公表サイト（国税庁）、国税庁適格請求書発行事業者公表サイト（国税庁）、EDINET（金融庁）、U.S. Securities and Exchange Commission, EDGAR（SEC が内容を保証するものではありません）。Queria が加工したものです。国税庁のデータは公共データ利用規約（第1.0版）に準拠した利用条件のもとで再配布しています。最新性・正確性・完全性等が保証されたものではありません。
 image: cover.png
 topics:
   - 法人番号
   - 名寄せ
   - 企業マスタ
+  - 証券コード
+  - ティッカー
   - インボイス
 language: ja
 licenses:
   - JP-PDL-1.0
   - JP-FSA-EDINET
+  # 米国のティッカー。標準の利用許諾は無い。SEC のサイトの「Website Dissemination」に従う
+  - id: sec-website-dissemination
+    title: SEC.gov Website Dissemination
+    url: https://www.sec.gov/privacy.htm#dissemination
+    commercial_use: true
+    share_alike: false
+    attribution_required: false
 
 sources:
   - id: houjin-bangou
@@ -26,6 +35,9 @@ sources:
   - id: edinet
     title: EDINET（金融庁）
     url: https://disclosure2.edinet-fsa.go.jp/
+  - id: sec
+    title: U.S. Securities and Exchange Commission, EDGAR（submissions.zip）
+    url: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
 
 contributors:
   - id: nta
@@ -37,7 +49,7 @@ contributors:
     url: https://www.fsa.go.jp/
     roles: [rightsHolder]
 
-spatial_coverage: [JP]
+spatial_coverage: [JP, US]
 update_frequency: daily
 schemas:
   - name: forward

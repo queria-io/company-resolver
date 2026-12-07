@@ -148,7 +148,11 @@ const toCompany = ({
 const sizes = new WeakMap<Index, Map<string, number>>();
 
 /** ファイルの大きさ。無ければ null。HEAD も R2 の読みとして onRead に数える */
-const sizeOf = async (index: Index, key: string, onRead?: OnRead): Promise<number | null> => {
+export const sizeOf = async (
+  index: Index,
+  key: string,
+  onRead?: OnRead,
+): Promise<number | null> => {
   let known = sizes.get(index);
   if (!known) {
     known = new Map();

@@ -11,6 +11,7 @@ import {
   EDINET_ATTRIBUTION,
   HOUJIN_ATTRIBUTION,
   INVOICE_ATTRIBUTION,
+  SEC_ATTRIBUTION,
   sourceHeaders,
   sourceOf,
 } from "./attribution";
@@ -28,6 +29,7 @@ import {
   resultStream,
 } from "./jobs";
 import { isCorporateNumber } from "./reverse";
+import { COUNTRIES, normalizeCode } from "./securities";
 import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
 import { checkKey, type KeyCheckResult, type KeyService } from "./keys";
@@ -320,11 +322,8 @@ app.get("/v1/jobs/:id/result", async (c) => {
   });
 });
 
-app.get("/v1/reverse", async (c) => {
-  const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
-  if (!isCorporateNumber(corporateNumber)) {
-    return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
-  }
+/** 逆引きの索引を開く。読んだ回数と量をヘッダに出す (計測用) */
+const openWithLog = async (c: Context<AppEnv>) => {
   const log = { reads: 0, bytes: 0 };
   const lookup = await openLookup(
     c.env,
@@ -334,12 +333,39 @@ app.get("/v1/reverse", async (c) => {
     },
     (p) => c.executionCtx.waitUntil(p),
   );
+  const headers = () => {
+    c.header("X-R2-Reads", String(log.reads));
+    c.header("X-R2-Bytes", String(log.bytes));
+  };
+  return { lookup, headers };
+};
+
+app.get("/v1/reverse", async (c) => {
+  const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
+  if (!isCorporateNumber(corporateNumber)) {
+    return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
+  }
+  const { lookup, headers } = await openWithLog(c);
   const company = await lookup.company(corporateNumber);
-  c.header("X-R2-Reads", String(log.reads));
-  c.header("X-R2-Bytes", String(log.bytes));
+  headers();
   if (!company) return fail(c, "not_found", "法人番号が見つかりません");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
   return c.json({ ...company, source: sourceOf(lookup.version, attribution) });
+});
+
+// 証券コード (日本、4 桁か 5 桁) かティッカー (米国) から会社の ID を引く。country は JP (既定) か US
+app.get("/v1/securities/:code", async (c) => {
+  const asked = (c.req.query("country") ?? "JP").toUpperCase();
+  const country = COUNTRIES.find((k) => k === asked);
+  if (!country) return fail(c, "invalid_request", "country は JP か US にしてください");
+  const code = normalizeCode(country, c.req.param("code"));
+  if (!code) return fail(c, "invalid_request", "証券コードかティッカーの形が正しくありません");
+  const { lookup, headers } = await openWithLog(c);
+  const companies = await lookup.securities(country, code);
+  headers();
+  if (companies.length === 0) return fail(c, "not_found", "証券コードが見つかりません");
+  const attribution = country === "US" ? [SEC_ATTRIBUTION] : [EDINET_ATTRIBUTION];
+  return c.json({ code, country, companies, source: sourceOf(lookup.version, attribution) });
 });
 
 // 仕様書。/ は仕様書を見せる

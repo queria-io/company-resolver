@@ -17,7 +17,7 @@ export type StoreAt = (prefix: string) => Store;
 //     パスは目録からの相対。テストで使う
 
 /** Worker が読むテーブル (スキーマ.テーブル)。dbt のモデル (models/) と同じ名前 */
-export const TABLES = ["reverse.company"] as const;
+export const TABLES = ["reverse.company", "reverse.security"] as const;
 export type Table = (typeof TABLES)[number];
 
 /** store の中のキーと、分かればファイルの大きさとフッターの長さ (目録はキーだけを書く) */
