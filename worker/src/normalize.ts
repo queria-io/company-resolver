@@ -73,3 +73,24 @@ export const shardOf = (s: string, n: number): number =>
 
 /** 市区町村の区分。lg_code を数として n で割った余り (macros/normalize.sql の city_bucket) */
 export const cityBucket = (lgCode: string, n: number): number => (Number(lgCode) || 0) % n;
+
+/** 町字の終わり: 最初の数字か、漢数字の丁目 */
+const TOWN_END = /[0-9]|[一二三四五六七八九十ニ]+丁目/;
+/** 町字の番号の数。素数にする (models/names/company_name.py の TOWN_KEYS と同じ値) */
+const TOWN_KEYS = 65521;
+
+/**
+ * 市区町村より後ろの住所の先頭の町字の番号 (models/names/company_name.py の town_of)。大字・字を除き、
+ * 仮名を大きい片仮名に揃えてから shardOf で畳む。町字が無ければ null
+ */
+export const townOf = (rest: string): number | null => {
+  const s = nfkc(rest).replace(/\s/g, "");
+  const end = s.search(TOWN_END);
+  const town = largeKana(
+    Array.from((end < 0 ? s : s.slice(0, end)).replace(/大字|字/g, ""), (c) => {
+      const code = c.codePointAt(0) ?? 0;
+      return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : c;
+    }).join(""),
+  );
+  return town === "" ? null : shardOf(town, TOWN_KEYS);
+};

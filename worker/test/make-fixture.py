@@ -47,7 +47,12 @@ COMPANIES = [
     ("1000000000015", "府中市場運輸株式会社", "東京都", "府中市", "132063"),
     # 先頭が別の会社の商号と一致する会社 (子会社)
     ("1000000000016", "茨城県交通サービス株式会社", "茨城県", "水戸市", "082015"),
+    # 同じ区で、商号が 1 文字違いで町字が違う会社 (住所の町字で並べる規則 town_match を試す)
+    ("1000000000017", "株式会社サンプル", "東京都", "中央区", "131024"),
+    ("1000000000018", "株式会社サンプル堂", "東京都", "中央区", "131024"),
 ]
+# 丁目番地等。書いていない法人は 1-1 (町字が無い)
+STREETS = {"1000000000017": "日本橋一丁目2番3号", "1000000000018": "銀座２丁目４－５"}
 # フリガナ。書いていない法人は NULL
 FURIGANA = {"1000000000001": "クエリア", "1000000000004": "クエリアショウジ", "1000000000007": "テストコウギョウ"}
 # 法人種別。書いていない法人は 301 (株式会社)
@@ -87,8 +92,9 @@ def source(path: Path) -> None:
         CREATE TABLE h.mart_houjin_bangou (corporate_number VARCHAR, name VARCHAR, furigana VARCHAR, kind VARCHAR,
             prefecture_name VARCHAR, city_name VARCHAR, street_number VARCHAR, lg_code VARCHAR, assignment_date DATE)
     """)
-    con.executemany("INSERT INTO h.mart_houjin_bangou VALUES (?, ?, ?, ?, ?, ?, '1-1', ?, ?)",
-                    [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), *c[2:], FIRST) for c in COMPANIES])
+    con.executemany("INSERT INTO h.mart_houjin_bangou VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), c[2], c[3], STREETS.get(c[0], "1-1"),
+                      c[4], FIRST) for c in COMPANIES])
     con.execute("""
         CREATE TABLE h.mart_houjin_bangou_history (corporate_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
             change_date DATE, name VARCHAR, previous_name VARCHAR, furigana VARCHAR, kind VARCHAR, prefecture_name VARCHAR, city_name VARCHAR,

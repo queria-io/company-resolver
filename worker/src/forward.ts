@@ -1,6 +1,15 @@
 // 企業名と住所から法人番号の候補を返す。規則は DESIGN.md、索引は models/forward/mart/ の dbt のモデルを静的アセットに置いたもの
 import { type RowReader } from "./assets";
-import { bigrams, cityBucket, coreName, legalForm, levenshtein, nfkc, shardOf } from "./normalize";
+import {
+  bigrams,
+  cityBucket,
+  coreName,
+  legalForm,
+  levenshtein,
+  nfkc,
+  shardOf,
+  townOf,
+} from "./normalize";
 
 /** 1 件の検索で引く bigram の数。出現する法人が少ない順に取る */
 const RAREST_GRAMS = 8;
@@ -33,6 +42,7 @@ export const RULES = [
   "prefix_rank",
   "former_name",
   "candidate_weights",
+  "town_match",
 ] as const;
 export type Rule = (typeof RULES)[number];
 
@@ -47,12 +57,15 @@ export type Row = {
   name: string;
   /** 旧商号の行なら、その旧商号 (今の商号の行と、旧商号の列の無い索引は null か無し) */
   former?: string | null;
+  /** 本店所在地の町字の番号 (normalize.ts の townOf)。町字が無い法人と、町字の列の無い索引は null か無し */
+  town?: number | null;
 };
 
 export type Evidence = {
   name: string;
   legal_form: "exact" | "mismatch" | "missing";
   city: "exact" | "mismatch" | "missing";
+  town: "exact" | "mismatch" | "missing";
 };
 
 export type Candidate = {
@@ -290,6 +303,8 @@ type Query = {
   lf: string | null;
   core: string;
   cityCodes: ReadonlySet<string>;
+  /** 住所の市区町村より後ろの先頭の町字の番号。分からなければ null */
+  town: number | null;
   legalOk: (p: Row) => boolean;
   cityOk: (p: { lg_code: string }) => boolean;
 };
@@ -319,6 +334,12 @@ const answerOf = (
           (ed > 0 ? `edit(${ed})` : p.former ? "former" : name === p.name ? "exact" : "normalized"),
         legal_form: lf === null ? "missing" : lf === p.legal_form ? "exact" : "mismatch",
         city: !input.address || cityCodes.size === 0 ? "missing" : cityOk ? "exact" : "mismatch",
+        town:
+          q.town === null || p.town == null || !cityOk
+            ? "missing"
+            : p.town === q.town
+              ? "exact"
+              : "mismatch",
       },
     })),
   };
@@ -328,9 +349,10 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
   const lf = legalForm(name);
-  const cityCodes = new Set(
-    (input.address ? citiesIn(nfkc(input.address), cities) : []).map((c) => c.lg_code),
-  );
+  const address = input.address ? nfkc(input.address) : "";
+  const inCities = address ? citiesIn(address, cities) : [];
+  const cityCodes = new Set(inCities.map((c) => c.lg_code));
+  const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_name) : -1;
   return {
     input,
     on,
@@ -338,6 +360,7 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     lf,
     core: coreName(name),
     cityCodes,
+    town: cityAt < 0 ? null : townOf(address.slice(cityAt + inCities[0].city_name.length)),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
     legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
     cityOk: (p) => cityCodes.has(p.lg_code),
@@ -346,6 +369,14 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
 
 /** former_name: 旧商号の行も照合に使う。外したときは今の商号の行だけを使う */
 const usable = (q: Query, p: Row): boolean => q.on("former_name") || !p.former;
+
+/** town_match: 住所の町字が分かり、市区町村が一致した法人の町字と同じか */
+const townOk = (q: Query, p: Row): boolean =>
+  q.on("town_match") && q.town !== null && p.town === q.town && q.cityOk(p);
+
+/** town_match: 住所の町字が分かり、市区町村は一致したが町字が違う法人か (法人の町字が分からなければ false) */
+const townMismatch = (q: Query, p: Row): boolean =>
+  q.on("town_match") && q.town !== null && p.town != null && p.town !== q.town && q.cityOk(p);
 
 /** city_match: 住所の市区町村が分かるときは、市区町村まで一致して初めて一致とみなす */
 const cityMatches = (q: Query, p: Row): boolean =>
@@ -370,6 +401,8 @@ const answerByExact = (
   // exact_first: 商号が同じ法人で 1 件に決まれば、bigram の索引を引かずに答える
   const same = new Set(sameOf(q, exact));
   if (!q.on("exact_first") || same.size !== 1) return null;
+  // town_match: 町字が違えば、近い商号に町字の合う法人が無いかを確かめるため、bigram の索引も引く
+  if ([...same].some((p) => townMismatch(q, p))) return null;
   // 一致とみなした法人を先頭に、商号が同じで法人格や市区町村が違う法人も後ろの候補に並べる
   const ranked = exact
     .map((p) => ({ p, ed: 0, cityOk: q.cityOk(p) }))
@@ -528,7 +561,10 @@ const CANDIDATE_WEIGHTS = {
   cityMismatch: 1,
   legalFormMismatch: 0.5,
   exactFormerName: -0.25,
+  townMatch: -1,
 };
+/** town_match: 照合判定に使う比較順で、町字まで合う法人を前に並べる編集距離の数 */
+const TOWN_BONUS = 1;
 
 const candidateCost = (q: Query, r: Ranked & { legal: boolean }): number => {
   const name = r.label === "prefix" ? CANDIDATE_WEIGHTS.prefixDistance : r.ed;
@@ -536,7 +572,8 @@ const candidateCost = (q: Query, r: Ranked & { legal: boolean }): number => {
     q.on("city_rank") && q.cityCodes.size > 0 && !r.cityOk ? CANDIDATE_WEIGHTS.cityMismatch : 0;
   const legalForm = r.legal ? 0 : CANDIDATE_WEIGHTS.legalFormMismatch;
   const formerName = r.ed === 0 && r.p.former ? CANDIDATE_WEIGHTS.exactFormerName : 0;
-  return name + city + legalForm + formerName;
+  const town = townOk(q, r.p) ? CANDIDATE_WEIGHTS.townMatch : 0;
+  return name + city + legalForm + formerName + town;
 };
 
 /** bigram の索引で見つけた近い商号を候補に並べた応答 */
@@ -567,6 +604,8 @@ const answerByFuzzy = (
   );
   // 照合判定と、同じ法人のどの商号を残すかには従来の比較順を使う。
   const penalty = (cityOk: boolean) => (cityOk || !q.on("city_rank") ? 0 : 2);
+  // town_match: 町字まで合う法人は、編集距離 TOWN_BONUS 分だけ前に並べる
+  const bonus = (p: Row) => (townOk(q, p) ? TOWN_BONUS : 0);
   // prefix_rank: 入力が商号の先頭と一致して後ろに文字が続く候補は、編集距離 1 として並べる。
   // 同じ順位の中では編集距離の短い候補を先にする
   const prefixed = (p: Row) =>
@@ -591,7 +630,7 @@ const answerByFuzzy = (
     })
     .sort(
       (a, b) =>
-        rankEd(a) + penalty(a.cityOk) - (rankEd(b) + penalty(b.cityOk)) ||
+        rankEd(a) + penalty(a.cityOk) - bonus(a.p) - (rankEd(b) + penalty(b.cityOk) - bonus(b.p)) ||
         a.ed - b.ed ||
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
@@ -604,7 +643,13 @@ const answerByFuzzy = (
   const sameCount = chosen.length > 0 || exact.length > 0 ? sameOf(q, exact).length : null;
   const byOwner = owner === null ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
   if (byOwner) return byOwner;
-  const isExact = top !== undefined && top.ed === 0 && top.legal && cityMatches(q, top.p);
+  // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があれば、商号が同じでも 1 件に決めない
+  const townRival =
+    top !== undefined &&
+    townMismatch(q, top.p) &&
+    ranked.some((r) => r !== top && r.ed <= 1 && townOk(q, r.p));
+  const isExact =
+    top !== undefined && top.ed === 0 && top.legal && cityMatches(q, top.p) && !townRival;
   // 商号が同じ条件の法人が 1 件なら matched (ふつうは answerByExact で答えている)、複数なら ambiguous
   const status: Status = isExact
     ? sameCount === 1

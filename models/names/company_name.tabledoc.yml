@@ -24,3 +24,6 @@ columns:
     description: "NFKC で正規化したフリガナ。法人番号公表サイトに無い法人は NULL"
   - name: street_number
     title: 丁目番地等
+  - name: town
+    title: 町字の番号
+    description: "丁目番地等の先頭の町字（大字・字を除き、仮名を大きい片仮名に揃えたもの）から作った番号（0〜65520）。正引きで住所の町字を比べるのに使う。町字が無ければ NULL"

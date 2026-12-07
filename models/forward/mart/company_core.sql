@@ -9,7 +9,7 @@ WITH n AS (
 SELECT n.corporate_number,
     {{ core_name('n.key_name') }} AS core,
     {{ legal_form('n.key_name') }} AS legal_form,
-    c.lg_code, c.name, n.former
+    c.lg_code, c.name, n.former, c.town
 FROM n JOIN {{ ref('company_name') }} c USING (corporate_number)
 WHERE {{ core_name('n.key_name') }} <> ''
 QUALIFY row_number() OVER (PARTITION BY n.corporate_number, core, legal_form ORDER BY n.former NULLS FIRST) = 1
