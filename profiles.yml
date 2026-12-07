@@ -42,3 +42,8 @@ company_resolver:
           alias: edinet
           is_ducklake: true
           read_only: true
+        # 証券コード・ティッカーの表 (reverse.security) の米国の分。読むだけ。テストの索引は手元のカタログに差し替える
+        - path: "{{ env_var('US_FILINGS', 'ducklake:https://data.queria.io/datasets/queria/us_filings/metadata.db') }}"
+          alias: us_filings
+          is_ducklake: true
+          read_only: true

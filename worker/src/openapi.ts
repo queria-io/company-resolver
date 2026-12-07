@@ -377,6 +377,53 @@ export const openapi = {
         },
       },
     },
+    "/v1/securities/{code}": {
+      get: {
+        summary: "証券コード (日本) かティッカー (米国) から会社の ID を返す",
+        parameters: [
+          {
+            name: "code",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+            description:
+              "日本は証券コード (4 桁か EDINET の 5 桁。7203 と 72030 は同じ)、米国はティッカー (BRK.B・BRK/B は BRK-B として引く)",
+          },
+          query(
+            "country",
+            { type: "string", enum: ["JP", "US"], default: "JP" },
+            "国 (ISO 3166-1)。id は JP なら法人番号、US なら SEC の CIK (10 桁)",
+          ),
+        ],
+        responses: {
+          200: json(
+            {
+              type: "object",
+              properties: {
+                code: str("表の書き方にそろえたコード"),
+                country: str(),
+                companies: {
+                  type: "array",
+                  description: "同じティッカーを 2 社が持つことがあるので配列",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: str(),
+                      name: str(),
+                      exchange: nstr("上場先 (米国だけ)"),
+                    },
+                  },
+                },
+                source: ref("Source"),
+              },
+            },
+            "会社",
+          ),
+          404: error("証券コードが見つからない (code: not_found)"),
+          ...ERRORS,
+        },
+      },
+    },
     "/v1/jobs": {
       post: {
         summary: "大きな CSV (10 万行・50 MB まで) を非同期に照合するジョブを作る",

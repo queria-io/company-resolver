@@ -1,7 +1,8 @@
-// 逆引きの索引の置き場と、法人番号から法人を引く処理。/v1/reverse とジョブの結果の列が使う
+// 逆引きの索引の置き場と、法人番号から法人・証券コードから会社を引く処理。/v1/reverse・/v1/securities とジョブの結果の列が使う
 import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl-js";
 
 import { type Company, reverse } from "./reverse";
+import { type Country, type Security, securities } from "./securities";
 import { loadIndex, type StoreAt } from "./source";
 
 export type DataEnv = {
@@ -48,6 +49,7 @@ export type Lookup = {
   /** 引いた索引のバージョン */
   version: string;
   company: (corporateNumber: string) => Promise<Company | null>;
+  securities: (country: Country, code: string) => Promise<Security[]>;
 };
 
 /** 逆引きの索引を 1 回だけ開き、法人番号から法人を引く関数を返す */
@@ -61,5 +63,6 @@ export const openLookup = async (
   return {
     version: index.version,
     company: (corporateNumber) => reverse(index, corporateNumber, { cache, onRead }),
+    securities: (country, code) => securities(index, country, code, { cache, onRead }),
   };
 };
