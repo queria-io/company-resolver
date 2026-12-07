@@ -45,13 +45,18 @@ export const rowReader = (files: Files, log: AssetLog) => {
 };
 export type RowReader = ReturnType<typeof rowReader>;
 
-let cachedVersion: Promise<string | null> | null = null;
+let cachedVersion: { version: string | null } | null = null;
 
-/** デプロイした索引のバージョン (scripts/build-data.mjs が data/version.json に書く)。isolate の中で 1 回だけ読む */
-export const loadVersion = (files: Files): Promise<string | null> => {
-  cachedVersion ??= files("data/version.json").then((b) =>
-    b ? (JSON.parse(new TextDecoder().decode(b)) as { version: string }).version : null,
-  );
-  cachedVersion.catch(() => (cachedVersion = null));
-  return cachedVersion;
+/**
+ * デプロイした索引のバージョン (scripts/build-data.mjs が data/version.json に書く)。isolate の中で 1 回だけ読む。
+ * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)
+ */
+export const loadVersion = async (files: Files): Promise<string | null> => {
+  if (cachedVersion) return cachedVersion.version;
+  const b = await files("data/version.json");
+  const version = b
+    ? (JSON.parse(new TextDecoder().decode(b)) as { version: string }).version
+    : null;
+  cachedVersion = { version };
+  return version;
 };
