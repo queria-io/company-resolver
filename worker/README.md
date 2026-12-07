@@ -65,9 +65,9 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|
-| `exact_name` | `data/exact_name/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・lg_code）。旧商号の本体の行も持つ（`former` が旧商号）。8,192 個 |
+| `exact_name` | `data/exact_name/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・lg_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号）。8,192 個 |
 | `gram` | `data/gram/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF・共通の bigram の番号（`common_id`）。1,024 個 |
-| `posting_rare` | `data/posting_rare/{shard}.parquet` | 出現する法人が 10,000 以下の bigram ごとの法人（商号・法人格・lg_code・旧商号つき）。8,192 個 |
+| `posting_rare` | `data/posting_rare/{shard}.parquet` | 出現する法人が 10,000 以下の bigram ごとの法人（商号・法人格・lg_code・町字の番号・旧商号つき）。8,192 個 |
 | `posting_common` | `data/posting_common/{common_id}/{bucket}.parquet` | 出現する法人が 10,000 を超える bigram ごとの法人。`bucket` は lg_code を 64 で割った余り |
 | `city` | `data/city.parquet` | 市区町村の lg_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
 | `autocomplete_dense` | `data/autocomplete_dense.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |

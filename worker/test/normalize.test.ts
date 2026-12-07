@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bigrams, coreName, legalForm, levenshtein, nfkc, shardOf } from "../src/normalize";
+import { bigrams, coreName, legalForm, levenshtein, nfkc, shardOf, townOf } from "../src/normalize";
 
 describe("normalize", () => {
   it("法人格を分けて商号の本体を取る", () => {
@@ -36,5 +36,17 @@ describe("normalize", () => {
     expect(levenshtein("クエリア", "クエリ")).toBe(1);
     expect(levenshtein("あいう", "あえう")).toBe(1);
     expect(levenshtein("", "abc")).toBe(3);
+  });
+
+  it("町字は数字か漢数字の丁目の前まで、大字・字を除き、仮名を大きい片仮名に揃える", () => {
+    expect(townOf("紀尾井町1-3")).toBe(townOf("紀尾井町一丁目3番"));
+    expect(townOf("　紀尾井町３番１号")).toBe(townOf("紀尾井町"));
+    expect(townOf("大字旭字岱351番地")).toBe(townOf("旭岱351"));
+    expect(townOf("大平町字八ッ幡1")).toBe(townOf("大平町八ツ幡1"));
+    expect(townOf("烏丸通錦小路上る手洗水町670")).toBe(townOf("烏丸通錦小路上ル手洗水町670"));
+    expect(townOf("一番町1")).not.toBeNull();
+    expect(townOf("紀尾井町")).not.toBe(townOf("麹町"));
+    expect(townOf("1234番地")).toBeNull();
+    expect(townOf("")).toBeNull();
   });
 });

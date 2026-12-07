@@ -27,3 +27,6 @@ columns:
   - name: former
     title: 旧商号
     description: "旧商号で引くための行の、NFKC で正規化した旧商号。今の商号の行は NULL"
+  - name: town
+    title: 町字の番号
+    description: "本店所在地の町字の番号（names.company_name の town）。町字が無ければ NULL"

@@ -92,13 +92,19 @@ const schemas = {
   },
   Evidence: {
     type: "object",
-    required: ["name", "legal_form", "city"],
+    required: ["name", "legal_form", "city", "town"],
     properties: {
       name: str(
         "商号の照合の根拠。exact・former (旧商号)・edit(n) (編集距離 n) など。値の一覧は DESIGN.md",
       ),
       legal_form: { type: "string", enum: ["exact", "mismatch", "missing"] },
       city: { type: "string", enum: ["exact", "mismatch", "missing"] },
+      town: {
+        type: "string",
+        enum: ["exact", "mismatch", "missing"],
+        description:
+          "住所の町字 (大字・町名) と本店所在地の町字の比較。市区町村が一致しないとき、どちらかの町字が分からないときは missing",
+      },
     },
   },
   Candidate: {
