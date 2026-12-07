@@ -40,7 +40,7 @@ describe("API の共通の決めごと", () => {
     const spec = (await res.json()) as typeof openapi;
     const routes = app.routes
       .filter((r) => r.path.startsWith("/v1/") && r.method !== "ALL")
-      .map((r) => `${r.method.toLowerCase()} ${r.path.replace(/:(\w+)/g, "{$1}")}`);
+      .map((r) => `${r.method.toLowerCase()} ${r.path.replace(/:(\w+)(?:\{[^}]*\})?/g, "{$1}")}`);
     const documented = Object.entries(spec.paths).flatMap(([path, methods]) =>
       Object.keys(methods).map((m) => `${m} ${path}`),
     );

@@ -13,6 +13,10 @@ export const INVOICE_ATTRIBUTION =
 export const EDINET_ATTRIBUTION =
   "出典：EDINET（金融庁）（https://disclosure2.edinet-fsa.go.jp/）のデータを Queria が加工して作成";
 
+/** 米国の会社のティッカーと CIK (/v1/securities の country=US) */
+export const SEC_ATTRIBUTION =
+  "出典：EDGAR（U.S. Securities and Exchange Commission）（https://www.sec.gov/）のデータを Queria が加工して作成";
+
 export type Source = { dataset: string; version: string | null; attribution: string[] };
 
 /** version は結果に使った索引のバージョン (データセットのバージョンの ID) */
