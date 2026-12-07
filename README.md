@@ -34,7 +34,7 @@
 
 ## セルフホスト
 
-自分の Cloudflare アカウントの Worker として、同じ API を動かせます。データは自分の R2 バケットに写して読みます。写すのは更新のときだけで、API を呼ぶたびに data.queria.io を読むことはありません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
+自分の Cloudflare アカウントの Worker として、同じ API を動かせます。API は、自分の R2 バケットにコピーしたデータを読みます。data.queria.io から取るのはコピーするときだけで、API を呼ぶたびには取りません。Node.js・pnpm・[uv](https://docs.astral.sh/uv/) を使います。
 
 ```bash
 cd worker
@@ -54,19 +54,19 @@ export AWS_ACCESS_KEY_ID=…
 export AWS_SECRET_ACCESS_KEY=…
 ```
 
-索引を写して、デプロイします。
+索引をコピーして、デプロイします。
 
 ```bash
-pnpm mirror       # 逆引きの索引を data.queria.io から自分のバケットに写す
+pnpm mirror       # 逆引きの索引を data.queria.io から自分のバケットにコピーする
 pnpm build:data   # 正引きの索引を public/data/ に置く（約 1.3 GB、数十分かかる）
 pnpm self-host
 ```
 
 `https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/wrangler.self-host.jsonc`](worker/wrangler.self-host.jsonc) にあります。`company-resolver-jobs` のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
 
-- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、`https://data.queria.io/datasets/queria/company_resolver/` の今のバージョンを `s3://company-resolver-data/datasets/queria/company_resolver/` に写します。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中で写せます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、`https://data.queria.io/datasets/queria/company_resolver/` の今のバージョンを `s3://company-resolver-data/datasets/queria/company_resolver/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
 - `pnpm build:data` も data.queria.io を読みます。読むのはビルドのときだけで、API の呼び出しでは読みません。`pnpm mirror` と同じバージョンの索引を使うので、続けて実行します
-- Queria のデータは毎日更新されます。追従するのは必要なときだけで構いません。追従するときは `pnpm mirror`、`pnpm build:data`、`pnpm self-host` をもう一度実行します。写してあるファイルは飛ばすので、`pnpm mirror` は新しいファイルだけを写します。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
+- Queria のデータは毎日更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror`、`pnpm build:data`、`pnpm self-host` をもう一度実行します。コピー済みのファイルは飛ばすので、`pnpm mirror` は新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
 - データの更新を引き受ける代わりに、API の呼び出しに Queria への依存も料金もありません
 - API キーの照合は行いません。回数の上限は一括照合（`/v1/forward/batch`）と CSV の照合（`/v1/jobs`）の IP ごとの上限だけです。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 
