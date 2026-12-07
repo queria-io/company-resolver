@@ -45,22 +45,18 @@ export type Suggestion = {
   evidence: { name: string } | { furigana: "exact" | "prefix" };
 };
 
-let cachedDense: Promise<Set<string>> | null = null;
+let cachedDense: Set<string> | null = null;
 
 /**
  * 法人の多い接頭辞 (約 1 万個)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
- * 失敗したときは覚えない (次の問い合わせで読み直す)
+ * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
+ * 決着しない)。失敗したときは覚えない (次の問い合わせで読み直す)
  */
-const loadDense = (read: RowReader): Promise<Set<string>> => {
+const loadDense = async (read: RowReader): Promise<Set<string>> => {
   if (cachedDense) return cachedDense;
-  const dense = read<{ prefix: string }>("data/autocomplete_dense.parquet").then(
-    (rows) => new Set(rows.map((r) => r.prefix)),
-  );
-  cachedDense = dense;
-  dense.catch(() => {
-    if (cachedDense === dense) cachedDense = null;
-  });
-  return dense;
+  const rows = await read<{ prefix: string }>("data/autocomplete_dense.parquet");
+  cachedDense = new Set(rows.map((r) => r.prefix));
+  return cachedDense;
 };
 
 /** 前方一致した文字列の短い順、商号が先、法人番号の順 (autocomplete_top の rank・autocomplete_leaf の並びと同じ) */

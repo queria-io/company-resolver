@@ -106,20 +106,17 @@ export const citiesIn = (address: string, cities: readonly City[]): City[] => {
   return hits.filter((c) => c.city_name.length === longest);
 };
 
-let cachedCities: Promise<City[]> | null = null;
+let cachedCities: City[] | null = null;
 
 /**
  * 市区町村の一覧 (約 1,900 行)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
- * 失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
+ * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
+ * 決着しない)。失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
  */
-export const loadCities = (read: RowReader): Promise<City[]> => {
+export const loadCities = async (read: RowReader): Promise<City[]> => {
   if (cachedCities) return cachedCities;
-  const cities = read<City>("data/city.parquet");
-  cachedCities = cities;
-  const forget = () => {
-    if (cachedCities === cities) cachedCities = null;
-  };
-  cities.then((rows) => rows.length === 0 && forget(), forget);
+  const cities = await read<City>("data/city.parquet");
+  if (cities.length > 0) cachedCities = cities;
   return cities;
 };
 
@@ -137,29 +134,28 @@ type PublicBody = {
 /** 名前 (市区町村は「都道府県名＋名前」も) から機関を引く表と、その名前の最も長い文字数 */
 export type PublicBodies = { byName: Map<string, PublicBody[]>; longest: number };
 
-let cachedBodies: Promise<PublicBodies> | null = null;
+let cachedBodies: PublicBodies | null = null;
 
 /**
- * 国の機関と地方公共団体の一覧 (約 8,000 件)。isolate の中で 1 回だけ読む。
+ * 国の機関と地方公共団体の一覧 (約 8,000 件)。isolate の中で 1 回だけ読む。読み終えた値だけを覚える
+ * (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)。
  * 失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
  */
-export const loadPublicBodies = (read: RowReader): Promise<PublicBodies> => {
+export const loadPublicBodies = async (read: RowReader): Promise<PublicBodies> => {
   if (cachedBodies) return cachedBodies;
-  const bodies = read<PublicBody>("data/public_body.parquet").then((rows) => {
-    const byName = new Map<string, PublicBody[]>();
-    const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
-    for (const b of rows) {
-      add(b.core, b);
-      // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
-      if (b.prefixed_core) add(b.prefixed_core, b);
-    }
-    return { byName, longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)) };
-  });
-  cachedBodies = bodies;
-  const forget = () => {
-    if (cachedBodies === bodies) cachedBodies = null;
+  const rows = await read<PublicBody>("data/public_body.parquet");
+  const byName = new Map<string, PublicBody[]>();
+  const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
+  for (const b of rows) {
+    add(b.core, b);
+    // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
+    if (b.prefixed_core) add(b.prefixed_core, b);
+  }
+  const bodies = {
+    byName,
+    longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)),
   };
-  bodies.then((b) => b.byName.size === 0 && forget(), forget);
+  if (byName.size > 0) cachedBodies = bodies;
   return bodies;
 };
 
