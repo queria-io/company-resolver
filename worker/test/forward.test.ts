@@ -162,7 +162,7 @@ describe("/v1/forward", () => {
 
 describe("/v1/forward の町字の比較 (town_match)", () => {
   it("商号が同じでも町字が違い、末尾が 1 文字欠けた商号と読める法人の町字が合えば、そちらを先に並べて matched にしない", async () => {
-    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区銀座2-4-5" });
+    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区銀座2-4" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates.slice(0, 2)).toMatchObject([
       { corporate_number: "1000000000018", evidence: { name: "prefix", town: "exact" } },
@@ -171,7 +171,7 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
   });
 
   it("商号と町字が合えば matched", async () => {
-    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2-3" });
+    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
       corporate_number: "1000000000017",
@@ -238,7 +238,7 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   });
 
   it("town_match を外せば、町字が違っても商号が同じ法人で matched", async () => {
-    const answer = await run("株式会社サンプル", "東京都中央区銀座2-4-5", ["town_match"]);
+    const answer = await run("株式会社サンプル", "東京都中央区銀座2-4", ["town_match"]);
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0].corporate_number).toBe("1000000000017");
   });
