@@ -12,5 +12,6 @@ package-lock.yml
 # テストの索引 (worker/test/make-fixture.py が作る) はリポジトリに入れる
 !worker/test/fixture/**/*.parquet
 
-# 共通のスクリプト (git clone https://github.com/queria-io/dataset-shared.git shared)
-shared/
+# 共通のスクリプト。CI は dataset-shared を shared に取得する。手元では git clone https://github.com/queria-io/dataset-shared.git shared
+# か、手元の dataset-shared へのシンボリックリンクを置く。末尾の / を付けないので、リンクも無視される
+shared
