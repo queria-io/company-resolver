@@ -88,34 +88,35 @@ def source(path: Path) -> None:
     """法人番号のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
     con = duckdb.connect()
     con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS h (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE SCHEMA h.legal_entities")
     con.execute("""
-        CREATE TABLE h.mart_houjin_bangou (corporate_number VARCHAR, name VARCHAR, furigana VARCHAR, kind VARCHAR,
-            prefecture_name VARCHAR, city_name VARCHAR, street_number VARCHAR, lg_code VARCHAR, assignment_date DATE)
+        CREATE TABLE h.legal_entities.legal_entity_numbers (legal_entity_number VARCHAR, name VARCHAR, name_kana VARCHAR, kind VARCHAR,
+            prefecture VARCHAR, city_and_county VARCHAR, street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE)
     """)
-    con.executemany("INSERT INTO h.mart_houjin_bangou VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), c[2], c[3], STREETS.get(c[0], "1-1"),
                       c[4], FIRST) for c in COMPANIES])
     con.execute("""
-        CREATE TABLE h.mart_houjin_bangou_history (corporate_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
-            change_date DATE, name VARCHAR, previous_name VARCHAR, furigana VARCHAR, kind VARCHAR, prefecture_name VARCHAR, city_name VARCHAR,
-            street_number VARCHAR, lg_code VARCHAR, assignment_date DATE, close_date DATE, close_cause VARCHAR,
-            successor_corporate_number VARCHAR)
+        CREATE TABLE h.legal_entities.legal_entity_number_changes (legal_entity_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
+            change_date DATE, name VARCHAR, previous_name VARCHAR, name_kana VARCHAR, kind VARCHAR, prefecture VARCHAR, city_and_county VARCHAR,
+            street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE, close_date DATE, close_cause VARCHAR,
+            successor_legal_entity_number VARCHAR)
     """)
     con.executemany("""
-        INSERT INTO h.mart_houjin_bangou_history
+        INSERT INTO h.legal_entities.legal_entity_number_changes
         VALUES (?, ?, ?, ?, ?, ?, NULL, '301', ?, ?, CASE WHEN ? = '131024' THEN '2-2' ELSE '1-1' END, ?, ?, ?, ?, ?)
     """, [(*r[:8], r[8], r[8], FIRST, *r[9:]) for r in HISTORY])
     # 手続の区分 (01 新規・11 商号の変更・12 所在地の変更) と訂正の区分
     # 郵便番号。千代田区の法人だけ持たせ、ほかは NULL (郵便番号の無い法人を試す)
-    con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN post_code VARCHAR")
-    con.execute("UPDATE h.mart_houjin_bangou_history SET post_code = '1000001' WHERE lg_code = '131016'")
-    con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN process VARCHAR")
-    con.execute("ALTER TABLE h.mart_houjin_bangou_history ADD COLUMN correct VARCHAR")
+    con.execute("ALTER TABLE h.legal_entities.legal_entity_number_changes ADD COLUMN postal_code VARCHAR")
+    con.execute("UPDATE h.legal_entities.legal_entity_number_changes SET postal_code = '1000001' WHERE local_government_code = '131016'")
+    con.execute("ALTER TABLE h.legal_entities.legal_entity_number_changes ADD COLUMN process VARCHAR")
+    con.execute("ALTER TABLE h.legal_entities.legal_entity_number_changes ADD COLUMN correct VARCHAR")
     con.execute("""
-        UPDATE h.mart_houjin_bangou_history SET
+        UPDATE h.legal_entities.legal_entity_number_changes SET
             process = CASE WHEN history_seq = 1 THEN '01' WHEN previous_name IS NOT NULL THEN '11'
-                WHEN corporate_number IN ? THEN '11' ELSE '12' END,
-            correct = CASE WHEN history_seq > 1 AND corporate_number IN ? THEN '1' ELSE '0' END
+                WHEN legal_entity_number IN ? THEN '11' ELSE '12' END,
+            correct = CASE WHEN history_seq > 1 AND legal_entity_number IN ? THEN '1' ELSE '0' END
     """, [list(CORRECTED), list(CORRECTED)])
 
 # 適格請求書発行事業者の登録 (法人番号, 登録年月日, 失効年月日, 取消年月日)。配布ファイルの作成日は INVOICE_AS_OF
@@ -131,14 +132,15 @@ def invoice_source(path: Path) -> None:
     """適格請求書発行事業者のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
     con = duckdb.connect()
     con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS i (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE SCHEMA i.invoices")
     con.execute("""
-        CREATE TABLE i.issuers (registration_number VARCHAR, corporate_number VARCHAR, registration_date DATE,
+        CREATE TABLE i.invoices.issuers (registration_number VARCHAR, legal_entity_number VARCHAR, registration_date DATE,
             disposal_date DATE, expire_date DATE, file_date DATE)
     """)
-    con.executemany("INSERT INTO i.issuers VALUES (?, ?, ?, ?, ?, ?)",
+    con.executemany("INSERT INTO i.invoices.issuers VALUES (?, ?, ?, ?, ?, ?)",
                     [(f"T{n}", n, reg, disposal, expire, INVOICE_AS_OF) for n, reg, expire, disposal in INVOICES])
     # 人格のない社団等は法人番号を持たない
-    con.execute("INSERT INTO i.issuers VALUES ('T9000000000001', NULL, DATE '2023-10-01', NULL, NULL, ?)",
+    con.execute("INSERT INTO i.invoices.issuers VALUES ('T9000000000001', NULL, DATE '2023-10-01', NULL, NULL, ?)",
                 [INVOICE_AS_OF])
 
 
@@ -151,16 +153,17 @@ def edinet_source(path: Path) -> None:
     """EDINET のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
     con = duckdb.connect()
     con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS e (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
+    con.execute("CREATE SCHEMA e.filings")
     con.execute("""
-        CREATE TABLE e.mart_companies (edinet_code VARCHAR, submitter_type VARCHAR, corporate_number VARCHAR, capital BIGINT,
-            sec_code VARCHAR, filer_name VARCHAR)
+        CREATE TABLE e.filings.companies (edinet_code VARCHAR, submitter_type VARCHAR, legal_entity_number VARCHAR, capital BIGINT,
+            securities_code VARCHAR, filer_name VARCHAR)
     """)
-    con.executemany("INSERT INTO e.mart_companies VALUES (?, '内国法人・組合', ?, ?, ?, ?)",
+    con.executemany("INSERT INTO e.filings.companies VALUES (?, '内国法人・組合', ?, ?, ?, ?)",
                     [(f"E{i:05d}", n, capital, SEC_CODES.get(n), NAMES[n]) for i, (n, capital) in enumerate(EDINET_FILERS)])
     # 法人番号の無い提出者 (個人など) と、資本金の単位が違うことのある外国法人 (どちらも使わない)。
     # 個人は証券コードを持たせても、法人番号が無いので証券コードの表に載らない
-    con.execute("INSERT INTO e.mart_companies VALUES ('E99999', '個人（組合発行者を除く）', NULL, 1000, '99990', '個人')")
-    con.execute("INSERT INTO e.mart_companies VALUES ('E99998', '外国法人・組合', '1000000000002', 100000, NULL, '外国法人')")
+    con.execute("INSERT INTO e.filings.companies VALUES ('E99999', '個人（組合発行者を除く）', NULL, 1000, '99990', '個人')")
+    con.execute("INSERT INTO e.filings.companies VALUES ('E99998', '外国法人・組合', '1000000000002', 100000, NULL, '外国法人')")
 
 
 # 証券コード (EDINET コードリストの 5 桁)。英字を含む新しい形のコードも置く
@@ -181,8 +184,9 @@ def us_filings_source(path: Path) -> None:
     """us_filings のデータセットと同じ名前・列のテーブルを、手元の DuckLake に作る"""
     con = duckdb.connect()
     con.execute(f"ATTACH 'ducklake:{path}/catalog.sqlite' AS u (DATA_PATH '{path}/data/', DATA_INLINING_ROW_LIMIT 0)")
-    con.execute("CREATE TABLE u.companies (cik VARCHAR, name VARCHAR, tickers VARCHAR[], exchanges VARCHAR[])")
-    con.executemany("INSERT INTO u.companies VALUES (?, ?, ?, ?)", US_COMPANIES)
+    con.execute("CREATE SCHEMA u.filings")
+    con.execute("CREATE TABLE u.filings.companies (cik VARCHAR, name VARCHAR, tickers VARCHAR[], exchanges VARCHAR[])")
+    con.executemany("INSERT INTO u.filings.companies VALUES (?, ?, ?, ?)", US_COMPANIES)
 
 
 def main() -> None:

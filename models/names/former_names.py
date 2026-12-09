@@ -7,23 +7,23 @@ import pyarrow.compute as pc
 def model(dbt, session):
     t = session.sql("""
         WITH h AS (
-            SELECT corporate_number, name, previous_name, process, correct,
+            SELECT legal_entity_number, name, previous_name, process, correct,
                 lead(correct) OVER w = '1' AND lead(name) OVER w IS DISTINCT FROM name AS corrected
-            FROM houjin_bangou.main.mart_houjin_bangou_history
-            WINDOW w AS (PARTITION BY corporate_number ORDER BY history_seq)
+            FROM houjin_bangou.legal_entities.legal_entity_number_changes
+            WINDOW w AS (PARTITION BY legal_entity_number ORDER BY history_seq)
         ),
         n AS (
-            SELECT corporate_number, name AS n FROM h WHERE NOT coalesce(corrected, false)
+            SELECT legal_entity_number, name AS n FROM h WHERE NOT coalesce(corrected, false)
             UNION ALL
-            SELECT corporate_number, previous_name FROM h WHERE process = '11' AND correct = '0'
+            SELECT legal_entity_number, previous_name FROM h WHERE process = '11' AND correct = '0'
         ),
         renamed AS (
-            SELECT corporate_number FROM n WHERE coalesce(n, '') <> ''
-            GROUP BY corporate_number HAVING count(DISTINCT n) > 1
+            SELECT legal_entity_number FROM n WHERE coalesce(n, '') <> ''
+            GROUP BY legal_entity_number HAVING count(DISTINCT n) > 1
         )
-        SELECT DISTINCT corporate_number AS legal_entity_number, n AS name
-        FROM n JOIN renamed USING (corporate_number)
+        SELECT DISTINCT legal_entity_number, n AS name
+        FROM n JOIN renamed USING (legal_entity_number)
         WHERE coalesce(n, '') <> ''
-        ORDER BY corporate_number, name
+        ORDER BY legal_entity_number, name
     """).to_arrow_table()
     return t.set_column(t.schema.get_field_index("name"), "name", pc.utf8_normalize(t["name"], "NFKC"))

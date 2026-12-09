@@ -28,10 +28,10 @@ def town_of(street: str | None) -> int | None:
 
 def model(dbt, session):
     t = session.sql("""
-        SELECT corporate_number AS legal_entity_number, name, prefecture_name AS prefecture, city_name AS city_and_county,
-            lg_code AS local_government_code, nullif(furigana, '') AS furigana,
+        SELECT legal_entity_number, name, prefecture, city_and_county,
+            local_government_code, nullif(name_kana, '') AS furigana,
             street_number
-        FROM houjin_bangou.main.mart_houjin_bangou
+        FROM houjin_bangou.legal_entities.legal_entity_numbers
     """).to_arrow_table()
     for col in ("name", "furigana"):
         t = t.set_column(t.schema.get_field_index(col), col, pc.utf8_normalize(t[col], "NFKC"))
