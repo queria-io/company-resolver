@@ -47,7 +47,7 @@
     { "name": "JOB_LIMITER", "namespace_id": "3003", "simple": { "limit": 2, "period": 60 } },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1, "issues": { "enabled": true } },
-  // stg (company-resolver-stg.queria.io、Cloudflare Access の内側)。キーの照合は queria-api-keys-stg、
+  // stg (company-resolver.stg.queria.io、Cloudflare Access の内側)。キーの照合は queria-api-keys-stg、
   // /v1/jobs のバケットとキューは stg 専用。データは本番と同じ data.queria.io の公開データセットを読むだけ。
   // named env はバインディングを継承しないので全部書き直す。workers.dev は Access を通らないので出さない
   "env": {
@@ -55,7 +55,7 @@
       "name": "queria-company-resolver-stg",
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "company-resolver-stg.queria.io", "custom_domain": true }],
+      "routes": [{ "pattern": "company-resolver.stg.queria.io", "custom_domain": true }],
       "r2_buckets": [{ "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs-stg" }],
       "queues": {
         "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs-stg" }],
