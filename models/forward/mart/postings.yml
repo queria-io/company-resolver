@@ -1,0 +1,14 @@
+version: 2
+
+models:
+  - name: postings
+    access: public
+    columns:
+      - name: g
+        data_type: varchar
+      - name: local_government_code
+        data_type: varchar
+      - name: legal_entity_number
+        data_type: varchar
+      - name: core
+        data_type: varchar

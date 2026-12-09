@@ -1,4 +1,4 @@
-// 証券コード (日本) とティッカー (米国) から、その国の会社の ID を引く。索引は models/reverse/mart/security.sql
+// 証券コード (日本) とティッカー (米国) から、その国の会社の ID を引く。索引は models/reverse/mart/securities.sql
 import { type OpenOptions, openParquet, readWhere } from "@queria-io/fdl-js";
 
 import { sizeOf } from "./reverse";
@@ -33,9 +33,9 @@ export const securities = async (
   code: string,
   options: OpenOptions = {},
 ): Promise<Security[]> => {
-  const files = index.tables["reverse.security"];
+  const files = index.tables["reverse.securities"];
   // 表の無いバージョン (表を足す前の索引や、古いままのセルフホストのバケット) は、コードが無いとき (404) と区別してエラーにする
-  if (files.length === 0) throw new Error("reverse.security has no files");
+  if (files.length === 0) throw new Error("reverse.securities has no files");
   const rows = await Promise.all(
     files.map(async (ref) => {
       const bytes = ref.bytes ?? (await sizeOf(index, ref.key, options.onRead));

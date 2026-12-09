@@ -1,0 +1,37 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title: 法人の多い接頭辞の候補
+description: |-
+  法人の多い接頭辞（autocomplete_dense_prefixes）ごとの候補です。
+
+  - 前方一致した文字列の短い順（商号をフリガナより先、法人番号の順）の上位 20 社と、EDINET の提出者の資本金の大きい順の上位 20 社を持ちます
+  - rank は短い順の順位です
+topics:
+  - 法人番号
+sources: [houjin-bangou, edinet]
+columns:
+  - name: prefix
+    title: 接頭辞
+  - name: rank
+    title: 順位
+    description: "前方一致した文字列の短い順の順位。1 から"
+  - name: key
+    title: 前方一致した文字列
+  - name: kind
+    title: 文字列の種類
+    description: "name（商号）か furigana（フリガナ）"
+  - name: legal_entity_number
+    title: 法人番号
+  - name: edinet_capital
+    title: EDINET の提出者の資本金
+    description: "EDINET コードリストの資本金（百万円）。法人番号のある内国法人の提出者だけ。資本金の無い提出者は 0、提出者でない法人は NULL"
+  - name: name
+    title: 商号
+    description: "NFKC で正規化した商号"
+  - name: furigana
+    title: フリガナ
+    description: "NFKC で正規化したフリガナ"
+  - name: local_government_code
+    title: 全国地方公共団体コード
+    description: "本店所在地の市区町村"
+  - name: street_number
+    title: 丁目番地等

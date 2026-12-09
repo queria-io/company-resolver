@@ -1,4 +1,4 @@
--- 商号の正規化。Worker の src/normalize.ts と同じ規則にする (NFKC は models/forward/company_name.py で済ませる)
+-- 商号の正規化。Worker の src/normalize.ts と同じ規則にする (NFKC は models/names/company_names.py で済ませる)
 
 -- 法人格 (株式会社・有限会社・合同会社・合資会社・合名会社と、その略記)。無ければ NULL
 {% macro legal_form(s) -%}
@@ -36,7 +36,7 @@ CASE WHEN length({{ s }}) <= 1 THEN [{{ s }}]
 {%- endmacro %}
 
 
--- 市区町村の区分: lg_code を数として n で割った余り (worker/src/normalize.ts の cityBucket)。lg_code が無ければ 0
-{% macro city_bucket(lg_code, n) -%}
-CAST(coalesce(TRY_CAST({{ lg_code }} AS BIGINT), 0) % {{ n }} AS INTEGER)
+-- 市区町村の区分: local_government_code を数として n で割った余り (worker/src/normalize.ts の cityBucket)。local_government_code が無ければ 0
+{% macro city_bucket(local_government_code, n) -%}
+CAST(coalesce(TRY_CAST({{ local_government_code }} AS BIGINT), 0) % {{ n }} AS INTEGER)
 {%- endmacro %}

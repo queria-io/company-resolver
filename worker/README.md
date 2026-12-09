@@ -61,27 +61,27 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 ### 正引き（静的アセット）
 
-`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎日の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_name`・`gram`・`posting_rare` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。分ける数は `build-data.mjs` の `TABLES`・`../dbt_project.yml` の `vars` と `src/forward.ts` で揃える。
+`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎日の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_names`・`grams`・`rare_postings` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。分ける数は `build-data.mjs` の `TABLES`・`../dbt_project.yml` の `vars` と `src/forward.ts` で揃える。
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|
-| `exact_name` | `data/exact_name/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・lg_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号）。8,192 個 |
-| `gram` | `data/gram/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF・共通の bigram の番号（`common_id`）。1,024 個 |
-| `posting_rare` | `data/posting_rare/{shard}.parquet` | 出現する法人が 10,000 以下の bigram ごとの法人（商号・法人格・lg_code・町字の番号・旧商号つき）。8,192 個 |
-| `posting_common` | `data/posting_common/{common_id}/{bucket}.parquet` | 出現する法人が 10,000 を超える bigram ごとの法人。`bucket` は lg_code を 64 で割った余り |
-| `city` | `data/city.parquet` | 市区町村の lg_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
-| `autocomplete_dense` | `data/autocomplete_dense.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
-| `autocomplete_top` | `data/autocomplete_top/{shard}.parquet` | `autocomplete_dense` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。1,024 個 |
-| `autocomplete_leaf` | `data/autocomplete_leaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。8,192 個 |
-| `public_body` | `data/public_body.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
+| `exact_names` | `data/exact_names/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・local_government_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号）。8,192 個 |
+| `grams` | `data/grams/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF・共通の bigram の番号（`common_id`）。1,024 個 |
+| `rare_postings` | `data/rare_postings/{shard}.parquet` | 出現する法人が 10,000 以下の bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき）。8,192 個 |
+| `common_postings` | `data/common_postings/{common_id}/{bucket}.parquet` | 出現する法人が 10,000 を超える bigram ごとの法人。`bucket` は local_government_code を 64 で割った余り |
+| `cities` | `data/cities.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
+| `autocomplete_dense_prefixes` | `data/autocomplete_dense_prefixes.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
+| `autocomplete_top_candidates` | `data/autocomplete_top_candidates/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。1,024 個 |
+| `autocomplete_leaf_candidates` | `data/autocomplete_leaf_candidates/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。8,192 個 |
+| `public_bodies` | `data/public_bodies.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
 
-正引きは、まず `exact_name` のファイルを 1 つ読み、商号と法人格（住所があれば市区町村も）が一致する法人が 1 件だけなら答える。決まらないときだけ、入力の bigram の `gram` のファイルを読んで出現する法人が少ない 8 個を選び、出現する法人の合計が 10,000 に収まる bigram は `posting_rare` のファイルで全国の行を、残りは住所の市区町村の行だけを読む（共通の bigram は市区町村の区分のファイル）。共通の bigram を全国で読むと 1 件で数十万行になり、Worker のメモリに収まらないので読まない。商号が同じ法人は `exact_name` の行を全国の候補に加える。まとめて照合するときは、商号が同じ法人の表と bigram の出現数のファイルを 1 回だけ読み、近い商号の検索は 1 件ずつ進める。
+正引きは、まず `exact_names` のファイルを 1 つ読み、商号と法人格（住所があれば市区町村も）が一致する法人が 1 件だけなら答える。決まらないときだけ、入力の bigram の `grams` のファイルを読んで出現する法人が少ない 8 個を選び、出現する法人の合計が 10,000 に収まる bigram は `rare_postings` のファイルで全国の行を、残りは住所の市区町村の行だけを読む（共通の bigram は市区町村の区分のファイル）。共通の bigram を全国で読むと 1 件で数十万行になり、Worker のメモリに収まらないので読まない。商号が同じ法人は `exact_names` の行を全国の候補に加える。まとめて照合するときは、商号が同じ法人の表と bigram の出現数のファイルを 1 回だけ読み、近い商号の検索は 1 件ずつ進める。
 
 データセットの main が進んだら、Worker をビルドし直してデプロイする（下のデプロイ）。
 
 ### 逆引き（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.company` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`・`src/lookup.ts`）。ジョブも結果の郵便番号・丁目番地等・インボイスの列のために、候補の 1 位の法人を同じ方法で引く。読み先は `wrangler.jsonc` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.companies` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`・`src/lookup.ts`）。ジョブも結果の郵便番号・丁目番地等・インボイスの列のために、候補の 1 位の法人を同じ方法で引く。読み先は `wrangler.jsonc` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 

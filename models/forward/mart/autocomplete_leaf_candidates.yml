@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: autocomplete_leaf_candidates
+    access: public
+    columns:
+      - name: leaf
+        data_type: varchar
+      - name: key
+        data_type: varchar
+      - name: kind
+        data_type: varchar
+      - name: legal_entity_number
+        data_type: varchar
+      - name: edinet_capital
+        data_type: integer
+      - name: name
+        data_type: varchar
+      - name: furigana
+        data_type: varchar
+      - name: local_government_code
+        data_type: varchar
+      - name: street_number
+        data_type: varchar

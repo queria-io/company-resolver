@@ -206,7 +206,7 @@ def main() -> None:
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
-        # 共通の bigram (posting_common) と、候補を前もって並べる接頭辞 (autocomplete_top) の経路も試すよう、閾値を小さくする
+        # 共通の bigram (common_postings) と、候補を前もって並べる接頭辞 (autocomplete_top_candidates) の経路も試すよう、閾値を小さくする
         subprocess.run(
             ["dbt", "run", "--quiet", "--vars", '{"forward_national_rows": 2, "autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
         )
@@ -228,7 +228,7 @@ def write_manifest(con: duckdb.DuckDBPyConnection) -> None:
         rows = con.execute(f"SELECT data_file FROM ducklake_list_files('c', '{table}', schema => 'reverse')").fetchall()
         return sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
 
-    manifest = {"version": "local", "tables": {"reverse.company": files("company"), "reverse.security": files("security")}}
+    manifest = {"version": "local", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
     (FIXTURE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
