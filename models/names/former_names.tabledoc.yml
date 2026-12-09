@@ -1,10 +1,18 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 法人の旧商号（正規化済み）
-description: |-
-  商号を変えたことのある法人の、変更履歴に記録された商号を NFKC で正規化したものです。正引きで旧商号を照合する索引の元になります。
+title:
+  ja: 法人の旧商号（正規化済み）
+  en: Former company names (normalized)
+description:
+  ja: |-
+    商号を変えたことのある法人の、変更履歴に記録された商号を NFKC で正規化したものです。正引きで旧商号を照合する索引の元になります。
 
-  - 変更履歴の各行の商号と、変更の行に記録された前の商号を集めています。今の商号も含みます
-  - 変更履歴は法人番号のデータセットが取り込みを始めた時点より後の変更だけを持ちます
+    - 変更履歴の各行の商号と、変更の行に記録された前の商号を集めています。今の商号も含みます
+    - 変更履歴は法人番号のデータセットが取り込みを始めた時点より後の変更だけを持ちます
+  en: |-
+    Names of corporations that have changed their registered name, taken from the change history and normalized with NFKC. This is the source of the index that matches former names in forward lookups.
+
+    - Includes the name on each history row and the previous name recorded on each change row. The current name is included
+    - The change history only covers changes after the corporate number dataset began importing it
 topics:
   - 法人番号
 sources: [houjin-bangou]

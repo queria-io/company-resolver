@@ -1,10 +1,18 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 法人の多い接頭辞の候補
-description: |-
-  法人の多い接頭辞（autocomplete_dense_prefixes）ごとの候補です。
+title:
+  ja: 法人の多い接頭辞の候補
+  en: Autocomplete candidates for high-volume prefixes
+description:
+  ja: |-
+    法人の多い接頭辞（autocomplete_dense_prefixes）ごとの候補です。
 
-  - 前方一致した文字列の短い順（商号をフリガナより先、法人番号の順）の上位 20 社と、EDINET の提出者の資本金の大きい順の上位 20 社を持ちます
-  - rank は短い順の順位です
+    - 前方一致した文字列の短い順（商号をフリガナより先、法人番号の順）の上位 20 社と、EDINET の提出者の資本金の大きい順の上位 20 社を持ちます
+    - rank は短い順の順位です
+  en: |-
+    Candidates for each high-volume prefix (autocomplete_dense_prefixes).
+
+    - For each prefix, the top 20 corporations by shortest matching key (names before furigana, then corporate number) and the top 20 by EDINET filer capital, largest first
+    - rank is the position in the shortest-key order
 topics:
   - 法人番号
 sources: [houjin-bangou, edinet]

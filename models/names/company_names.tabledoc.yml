@@ -1,7 +1,12 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 法人の商号（正規化済み）
-description: |-
-  現存する法人の商号とフリガナを NFKC で正規化したものと、本店所在地の市区町村です。正引きと候補の検索の索引の元になります。
+title:
+  ja: 法人の商号（正規化済み）
+  en: Company names (normalized)
+description:
+  ja: |-
+    現存する法人の商号とフリガナを NFKC で正規化したものと、本店所在地の市区町村です。正引きと候補の検索の索引の元になります。
+  en: |-
+    Registered names and furigana readings of existing corporations, normalized with NFKC, together with the city of the head office. This is the source of the indexes for forward lookup and autocomplete.
 topics:
   - 法人番号
 sources: [houjin-bangou]
@@ -26,4 +31,4 @@ columns:
     title: 丁目番地等
   - name: town
     title: 町字の番号
-    description: "丁目番地等の先頭の町字（大字・字を除き、仮名を大きい片仮名に揃えたもの）から作った番号（0〜65520）。正引きで住所の町字を比べるのに使う。町字が無ければ NULL"
+    description: "丁目番地等の先頭の町字（大字・字を除き、仮名を大きい片仮名に統一したもの）から作った番号（0〜65520）。正引きで住所の町字を比較するのに使う。町字が無ければ NULL"

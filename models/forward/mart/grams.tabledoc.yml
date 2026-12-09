@@ -1,7 +1,12 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: bigram の出現数
-description: |-
-  bigram ごとの、その bigram を商号に含む法人の数と IDF です。照合で珍しい bigram から読むのに使います。
+title:
+  ja: bigram の出現数
+  en: Bigram frequencies
+description:
+  ja: |-
+    bigram ごとの、その bigram を商号に含む法人の数と IDF です。照合では、出現する法人が少ない bigram から先に読むために使います。
+  en: |-
+    For each bigram, the number of corporations whose name contains it, and its IDF. Matching uses these values to read rarer bigrams first.
 topics:
   - 法人番号
 sources: [houjin-bangou]

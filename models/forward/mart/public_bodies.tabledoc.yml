@@ -1,9 +1,16 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 国の機関と地方公共団体
-description: |-
-  国の機関と地方公共団体の一覧です。部局の名前（例: 国土交通省関東地方整備局）を、親の機関の法人番号に照合するのに使います。
+title:
+  ja: 国の機関と地方公共団体
+  en: National government bodies and local governments
+description:
+  ja: |-
+    国の機関と地方公共団体の一覧です。部局の名前（例: 国土交通省関東地方整備局）を、親の機関の法人番号に照合するのに使います。
 
-  - 法人種別が 101（国の機関）と 201（地方公共団体）の現存する法人です
+    - 法人種別が 101（国の機関）と 201（地方公共団体）の現存する法人です
+  en: |-
+    A list of national government bodies and local governments. It is used to match the name of a department (for example, Kanto Regional Development Bureau of the Ministry of Land, Infrastructure, Transport and Tourism) to the corporate number of its parent body.
+
+    - Contains existing corporations whose kind is 101 (national government body) or 201 (local government)
 topics:
   - 法人番号
 sources: [houjin-bangou]

@@ -1,11 +1,20 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 候補の検索の文字列
-description: |-
-  候補の検索（/v1/autocomplete）で、入力と前方一致させる文字列と法人です。
+title:
+  ja: 候補の検索の文字列
+  en: Autocomplete keys
+description:
+  ja: |-
+    候補の検索（/v1/autocomplete）で、入力と前方一致させる文字列と法人です。
 
-  - 1 社に、商号の本体、先頭の「〜法人」（一般社団法人・医療法人社団など）を除いた商号の本体、フリガナの 3 つまで持ちます
-  - 商号の本体と同じ規則で正規化し、平仮名を片仮名にしています
-  - 候補を並べるのに使う、EDINET の提出者の資本金を持ちます
+    - 1 社につき、次の 3 つまでの文字列を持ちます。商号の本体、先頭の「〜法人」（一般社団法人・医療法人社団など）を除いた商号の本体、フリガナ
+    - 商号の本体と同じ規則で正規化し、平仮名を片仮名にしています
+    - 候補を並べる順序に使う、EDINET の提出者の資本金も持ちます
+  en: |-
+    The strings and corporations that autocomplete (/v1/autocomplete) matches against the input by prefix.
+
+    - Each corporation has up to three strings: the core of the name, the core of the name without a leading corporate-type phrase ending in "法人" (such as 一般社団法人 or 医療法人社団), and the furigana reading
+    - Strings are normalized with the same rules as the core name, and hiragana is converted to katakana
+    - Also holds the capital of EDINET filers, which is used to order the candidates
 topics:
   - 法人番号
 sources: [houjin-bangou, edinet]
