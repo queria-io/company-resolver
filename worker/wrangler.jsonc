@@ -47,4 +47,44 @@
     { "name": "JOB_LIMITER", "namespace_id": "3003", "simple": { "limit": 2, "period": 60 } },
   ],
   "observability": { "enabled": true, "head_sampling_rate": 1, "issues": { "enabled": true } },
+  // stg (company-resolver.stg.queria.io)。キーの照合は queria-api-keys-stg、
+  // /v1/jobs のバケットとキューは stg 専用。データは本番と同じ data.queria.io の公開データセットを読むだけ。
+  // named env はバインディングを継承しないので全部書き直す。workers.dev と preview URL は出さない（入口は stg のドメインだけ）
+  "env": {
+    "stg": {
+      "name": "queria-company-resolver-stg",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "company-resolver.stg.queria.io", "custom_domain": true }],
+      "r2_buckets": [{ "binding": "JOBS", "bucket_name": "queria-company-resolver-jobs-stg" }],
+      "queues": {
+        "producers": [{ "binding": "JOB_QUEUE", "queue": "company-resolver-jobs-stg" }],
+        "consumers": [
+          {
+            "queue": "company-resolver-jobs-stg",
+            "max_batch_size": 1,
+            "max_retries": 3,
+            "dead_letter_queue": "company-resolver-jobs-dlq-stg",
+          },
+          { "queue": "company-resolver-jobs-dlq-stg", "max_batch_size": 1, "max_retries": 100 },
+        ],
+      },
+      "services": [
+        { "binding": "GATEWAY", "service": "queria-data-gateway", "entrypoint": "Internal" },
+        { "binding": "KEYS", "service": "queria-api-keys-stg" },
+      ],
+      "vars": {
+        "DATA_URL": "https://data.queria.io/",
+        "DATA_SOURCE": "datasets/queria/company_resolver/",
+      },
+      "ratelimits": [
+        {
+          "name": "BATCH_LIMITER",
+          "namespace_id": "3012",
+          "simple": { "limit": 10, "period": 60 },
+        },
+        { "name": "JOB_LIMITER", "namespace_id": "3013", "simple": { "limit": 2, "period": 60 } },
+      ],
+    },
+  },
 }
