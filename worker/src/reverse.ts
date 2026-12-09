@@ -1,5 +1,5 @@
 // 法人番号から法人を返す。索引は models/reverse/mart/company.sql の dbt のモデル
-import { type OnRead, type OpenOptions, openParquet, readWhere } from "@queria-io/fdl-js";
+import { type OnRead, type OpenOptions, openParquet, readWhere } from "@queria-io/fdl";
 
 import { type Index, shardFiles } from "./source";
 
