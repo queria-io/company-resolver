@@ -97,9 +97,11 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 ## デプロイ
 
-Cloudflare の Workers Builds が、`main` に入った変更を、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから `npx wrangler deploy` で本番（`queria-company-resolver`）にデプロイする。PR をマージすると本番に出る。`main` 以外のブランチへの push は `npx wrangler versions upload` で、本番に出さないバージョン（プレビューの URL）だけを作る。どちらもルートは `worker/`。
+Cloudflare の Workers Builds が、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから、`production` ブランチへの push を `npx wrangler deploy` で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（ビルドもこの中で走る）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/`。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
 
-データセットの main が進んだとき（毎日の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが Workers Builds の deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、main をビルドし直してデプロイする。
+stg は Cloudflare Access の内側にあり、API キーを stg の Queria で照合する。索引は本番と同じ data.queria.io のデータセットから作る。`/v1/jobs` のバケットとキューは stg 専用（`queria-company-resolver-jobs-stg`・`company-resolver-jobs-stg`・`company-resolver-jobs-dlq-stg`）。
+
+データセットの main が進んだとき（毎日の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが本番のトリガーの deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、production をビルドし直して本番にデプロイする。
 
 `/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。入力と結果は R2 のライフサイクルの規則で 7 日後に消す（`src/jobs.ts` の `RETENTION_DAYS` と同じ日数）。
 
@@ -108,4 +110,10 @@ npx wrangler r2 bucket create queria-company-resolver-jobs
 npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs expire-jobs jobs/ --expire-days 7
 npx wrangler queues create company-resolver-jobs
 npx wrangler queues create company-resolver-jobs-dlq
+
+# stg
+npx wrangler r2 bucket create queria-company-resolver-jobs-stg
+npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs-stg expire-jobs jobs/ --expire-days 7
+npx wrangler queues create company-resolver-jobs-stg
+npx wrangler queues create company-resolver-jobs-dlq-stg
 ```
