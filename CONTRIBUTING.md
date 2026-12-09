@@ -26,7 +26,7 @@ curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動�
 
 ## データセット（直下）
 
-索引は dbt で作ります（`models/`）。`worker/test/fixture/` の小さな索引は、リポジトリの直下で `uv run python worker/test/make-fixture.py` を実行して作り直します（[dataset-shared](https://github.com/queria-io/dataset-shared) を `shared/` に置きます）。
+索引は dbt で作ります（`models/`）。`worker/test/fixture/` の小さな索引は、リポジトリの直下で `uv run python worker/test/make-fixture.py` を実行して作り直します（[dataset-shared](https://github.com/queria-io/dataset-shared) を `shared` に clone するか、手元の clone へのシンボリックリンクを `shared` に置きます。どちらも `.gitignore` で無視され、コミットに入りません）。
 
 次のものは、片方だけ変えないでください。
 
