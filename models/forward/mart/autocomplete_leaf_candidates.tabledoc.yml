@@ -1,11 +1,20 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 法人の多くない接頭辞の候補
-description: |-
-  法人の多くない接頭辞から引く候補です。
+title:
+  ja: 法人の少ない接頭辞の候補
+  en: Autocomplete candidates for low-volume prefixes
+description:
+  ja: |-
+    前方一致する法人が 256 社以下の接頭辞で、前方一致した候補です。
 
-  - 文字列ごとに、先頭から autocomplete_dense_prefixes に無い最も短い接頭辞を leaf に持ちます
-  - 文字列の全体が autocomplete_dense_prefixes にある行は持ちません
-  - leaf ごとに、文字列の短い順、商号をフリガナより先、法人番号の順に並べます
+    - 文字列ごとに、先頭から autocomplete_dense_prefixes に無い最も短い接頭辞を leaf に持ちます
+    - 文字列の全体が autocomplete_dense_prefixes にある行は持ちません
+    - leaf ごとに、文字列の短い順、商号をフリガナより先、法人番号の順に並べます
+  en: |-
+    Candidates for prefixes that match 256 corporations or fewer.
+
+    - Each key stores in leaf its shortest prefix, counted from the start, that is not in autocomplete_dense_prefixes
+    - Keys that are entirely in autocomplete_dense_prefixes have no row
+    - Within each leaf, rows are sorted by key length (shortest first), names before furigana, then corporate number
 topics:
   - 法人番号
 sources: [houjin-bangou, edinet]

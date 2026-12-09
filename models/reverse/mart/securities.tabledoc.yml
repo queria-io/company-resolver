@@ -1,11 +1,20 @@
 $schema: https://tabledoc.queria.io/schemas/table/v1.json
-title: 証券コードと会社の ID
-description: |-
-  日本の証券コードと米国のティッカーから、その国の会社の ID を引く表です。日本は法人番号、米国は CIK です。
+title:
+  ja: 証券コードと会社の ID
+  en: Securities codes and company IDs
+description:
+  ja: |-
+    日本の証券コードと米国のティッカーから、その国の会社の ID を取得するテーブルです。日本は法人番号、米国は CIK です。
 
-  - 日本は EDINET コードリストの証券コード（4 桁の銘柄コードの後ろに 0 を付けた 5 桁）で、法人番号のある提出者だけです
-  - 米国は SEC の提出者の一覧のティッカーで、XBRL の財務データを提出している会社だけです（ETF・投資信託などは入りません）。同じティッカーを複数の会社が持つことがあります
-  - code の順に並べています
+    - 日本は EDINET コードリストの証券コード（4 桁の銘柄コードの後ろに 0 を付けた 5 桁）で、法人番号のある提出者だけです
+    - 米国は SEC の提出者の一覧のティッカーで、XBRL の財務データを提出している会社だけです（ETF・投資信託などは入りません）。同じティッカーを複数の会社が持つことがあります
+    - code の順に並べています
+  en: |-
+    A lookup from Japanese securities codes and US ticker symbols to company IDs. The ID is the corporate number in Japan and the CIK in the US.
+
+    - Japan: the securities code in the EDINET code list (the 4-digit stock code followed by 0, 5 digits in total). Only filers that have a corporate number are included
+    - US: the ticker in the SEC filer list. Only companies that file XBRL financial data are included (ETFs and investment funds are not). Several companies can share the same ticker
+    - Rows are sorted by code
 topics:
   - 証券コード
   - ティッカー
