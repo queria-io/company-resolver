@@ -10,6 +10,7 @@
     "build": "pnpm build:data",
     "build:data": "node scripts/build-data.mjs",
     "deploy": "pnpm build && wrangler deploy",
+    "deploy:stg": "pnpm build && wrangler deploy --env stg",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
