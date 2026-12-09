@@ -97,7 +97,7 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 ## デプロイ
 
-Cloudflare の Workers Builds が、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから、`production` ブランチへの push を `npx wrangler deploy` で本番（`queria-company-resolver`）に、`main` への push を `npx wrangler deploy --env stg` で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/`。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
+Cloudflare の Workers Builds が、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから、`production` ブランチへの push を `npx wrangler deploy` で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（ビルドもこの中で走る）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/`。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
 
 stg は Cloudflare Access の内側にあり、API キーを stg の Queria で照合する。索引は本番と同じ data.queria.io のデータセットから作る。`/v1/jobs` のバケットとキューは stg 専用（`queria-company-resolver-jobs-stg`・`company-resolver-jobs-stg`・`company-resolver-jobs-dlq-stg`）。
 
