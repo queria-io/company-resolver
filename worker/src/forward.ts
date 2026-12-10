@@ -46,10 +46,10 @@ export const RULES = [
 ] as const;
 export type Rule = (typeof RULES)[number];
 
-export type City = { lg_code: string; prefecture_name: string; city_name: string };
+export type City = { local_government_code: string; prefecture: string; city_and_county: string };
 export type Row = {
-  lg_code: string;
-  corporate_number: string;
+  local_government_code: string;
+  legal_entity_number: string;
   legal_form: string | null;
   /** 商号の本体。旧商号の行 (former がある) は旧商号の本体 */
   core: string;
@@ -98,12 +98,12 @@ export const citiesIn = (address: string, cities: readonly City[]): City[] => {
   const hasPrefecture = PREFECTURE_PREFIX.test(address);
   const hits = cities.filter(
     (c) =>
-      c.city_name !== "" &&
-      address.includes(c.city_name) &&
-      (!hasPrefecture || address.startsWith(c.prefecture_name)),
+      c.city_and_county !== "" &&
+      address.includes(c.city_and_county) &&
+      (!hasPrefecture || address.startsWith(c.prefecture)),
   );
-  const longest = Math.max(0, ...hits.map((c) => c.city_name.length));
-  return hits.filter((c) => c.city_name.length === longest);
+  const longest = Math.max(0, ...hits.map((c) => c.city_and_county.length));
+  return hits.filter((c) => c.city_and_county.length === longest);
 };
 
 let cachedCities: City[] | null = null;
@@ -115,20 +115,20 @@ let cachedCities: City[] | null = null;
  */
 export const loadCities = async (read: RowReader): Promise<City[]> => {
   if (cachedCities) return cachedCities;
-  const cities = await read<City>("data/city.parquet");
+  const cities = await read<City>("data/cities.parquet");
   if (cities.length > 0) cachedCities = cities;
   return cities;
 };
 
-/** 国の機関と地方公共団体 (forward.public_body) */
+/** 国の機関と地方公共団体 (forward.public_bodies) */
 type PublicBody = {
-  corporate_number: string;
+  legal_entity_number: string;
   name: string;
   core: string;
   kind: string;
-  prefecture_name: string | null;
-  lg_code: string;
-  /** 都道府県名を付けた名前の本体 (東京都千代田区)。dbt の public_body が作る */
+  prefecture: string | null;
+  local_government_code: string;
+  /** 都道府県名を付けた名前の本体 (東京都千代田区)。dbt の public_bodies が作る */
   prefixed_core: string | null;
 };
 /** 名前 (市区町村は「都道府県名＋名前」も) から機関を引く表と、その名前の最も長い文字数 */
@@ -143,7 +143,7 @@ let cachedBodies: PublicBodies | null = null;
  */
 export const loadPublicBodies = async (read: RowReader): Promise<PublicBodies> => {
   if (cachedBodies) return cachedBodies;
-  const rows = await read<PublicBody>("data/public_body.parquet");
+  const rows = await read<PublicBody>("data/public_bodies.parquet");
   const byName = new Map<string, PublicBody[]>();
   const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
   for (const b of rows) {
@@ -224,21 +224,21 @@ type Posting = Row & { g: string };
 /** 引く bigram と、全国で読むか */
 type Chosen = { g: string; df: number; idf: number; commonId: number | null; national: boolean };
 
-const exactPath = (core: string) => `data/exact_name/${shardOf(core, NAME_SHARDS)}.parquet`;
-const gramPath = (g: string) => `data/gram/${shardOf(g, GRAM_SHARDS)}.parquet`;
-const rarePath = (g: string) => `data/posting_rare/${shardOf(g, RARE_SHARDS)}.parquet`;
-const commonPath = (id: number, bucket: number) => `data/posting_common/${id}/${bucket}.parquet`;
+const exactPath = (core: string) => `data/exact_names/${shardOf(core, NAME_SHARDS)}.parquet`;
+const gramPath = (g: string) => `data/grams/${shardOf(g, GRAM_SHARDS)}.parquet`;
+const rarePath = (g: string) => `data/rare_postings/${shardOf(g, RARE_SHARDS)}.parquet`;
+const commonPath = (id: number, bucket: number) => `data/common_postings/${id}/${bucket}.parquet`;
 
 export type Ranked = { p: Row; ed: number; cityOk: boolean; label?: string };
 
 /** 索引の 1 行が表す商号: 法人と、商号 (旧商号を含む) の本体・法人格 */
-const rowKey = (p: Row) => `${p.corporate_number}\t${p.core}\t${p.legal_form ?? ""}`;
+const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 並べた順のまま、法人ごとに最初の 1 つだけを残す (今の商号と旧商号の両方で一致した法人を 2 回並べない) */
 const firstPerCompany = <T>(xs: readonly T[], p: (x: T) => Row): T[] => {
   const seen = new Set<string>();
   return xs.filter((x) => {
-    const cn = p(x).corporate_number;
+    const cn = p(x).legal_entity_number;
     if (seen.has(cn)) return false;
     seen.add(cn);
     return true;
@@ -302,7 +302,7 @@ type Query = {
   /** 住所の市区町村より後ろの先頭の町字の番号。分からなければ null */
   town: number | null;
   legalOk: (p: Row) => boolean;
-  cityOk: (p: { lg_code: string }) => boolean;
+  cityOk: (p: { local_government_code: string }) => boolean;
 };
 
 /** 照合の結果を応答の形にする */
@@ -318,12 +318,12 @@ const answerOf = (
     status,
     same_name_count: sameCount,
     candidates: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
-      corporate_number: p.corporate_number,
+      corporate_number: p.legal_entity_number,
       name: p.name,
       ...(p.former ? { former_name: p.former } : {}),
-      prefecture: cityOf.get(p.lg_code)?.prefecture_name ?? null,
-      city: cityOf.get(p.lg_code)?.city_name ?? null,
-      lg_code: p.lg_code,
+      prefecture: cityOf.get(p.local_government_code)?.prefecture ?? null,
+      city: cityOf.get(p.local_government_code)?.city_and_county ?? null,
+      lg_code: p.local_government_code,
       evidence: {
         name:
           label ??
@@ -347,8 +347,8 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const lf = legalForm(name);
   const address = input.address ? nfkc(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
-  const cityCodes = new Set(inCities.map((c) => c.lg_code));
-  const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_name) : -1;
+  const cityCodes = new Set(inCities.map((c) => c.local_government_code));
+  const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_and_county) : -1;
   return {
     input,
     on,
@@ -356,10 +356,10 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     lf,
     core: coreName(name),
     cityCodes,
-    town: cityAt < 0 ? null : townOf(address.slice(cityAt + inCities[0].city_name.length)),
+    town: cityAt < 0 ? null : townOf(address.slice(cityAt + inCities[0].city_and_county.length)),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
     legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
-    cityOk: (p) => cityCodes.has(p.lg_code),
+    cityOk: (p) => cityCodes.has(p.local_government_code),
   };
 };
 
@@ -408,7 +408,7 @@ const answerByExact = (
         Number(b.cityOk) - Number(a.cityOk) ||
         Number(q.legalOk(b.p)) - Number(q.legalOk(a.p)) ||
         currentFirst(a.p, b.p) ||
-        a.p.corporate_number.localeCompare(b.p.corporate_number) ||
+        a.p.legal_entity_number.localeCompare(b.p.legal_entity_number) ||
         keptFirst(a.p, b.p),
     );
   return answerOf(
@@ -458,7 +458,8 @@ const postingsOf = async (
     const paths = commonId === null ? [rarePath(c.g)] : buckets.map((b) => commonPath(commonId, b));
     return paths.map(async (p) =>
       (await read<Posting>(p, false)).filter(
-        (r) => r.g === c.g && (c.national || q.cityCodes.has(r.lg_code)) && usable(q, r),
+        (r) =>
+          r.g === c.g && (c.national || q.cityCodes.has(r.local_government_code)) && usable(q, r),
       ),
     );
   });
@@ -474,10 +475,10 @@ const placeOk = (q: Query, cityOf: ReadonlyMap<string, City>, b: PublicBody): bo
   if (b.kind === "101" || q.cityCodes.size === 0) return true;
   const cities = [...q.cityCodes].flatMap((c) => cityOf.get(c) ?? []);
   const isCity = [...cityOf.values()].some(
-    (c) => c.prefecture_name === b.prefecture_name && c.city_name.startsWith(b.name),
+    (c) => c.prefecture === b.prefecture && c.city_and_county.startsWith(b.name),
   );
   return cities.some(
-    (c) => c.prefecture_name === b.prefecture_name && (!isCity || c.city_name.startsWith(b.name)),
+    (c) => c.prefecture === b.prefecture && (!isCity || c.city_and_county.startsWith(b.name)),
   );
 };
 
@@ -497,9 +498,9 @@ const ownerAnswer = (
 ): Answer | null => {
   if (exact.length > 0) return null;
   /** 持ち主を除いた候補。入力の全体に近い商号の法人があれば null */
-  const othersOf = (owners: readonly { corporate_number: string }[]): Ranked[] | null => {
-    const ids = new Set(owners.map((p) => p.corporate_number));
-    const others = ranked.filter((r) => !ids.has(r.p.corporate_number));
+  const othersOf = (owners: readonly { legal_entity_number: string }[]): Ranked[] | null => {
+    const ids = new Set(owners.map((p) => p.legal_entity_number));
+    const others = ranked.filter((r) => !ids.has(r.p.legal_entity_number));
     return others.some((r) => r.ed <= 1 || r.p.core.endsWith(q.core)) ? null : others;
   };
   // 法人: 先頭の一致は略称 (北海道電力NW) や今は無い子会社の名前でも起きるので、matched にせず候補の先頭に並べる。
@@ -527,7 +528,7 @@ const ownerAnswer = (
       .sort(
         (a, b) =>
           Number(b.cityOk) - Number(a.cityOk) ||
-          a.p.corporate_number.localeCompare(b.p.corporate_number),
+          a.p.legal_entity_number.localeCompare(b.p.legal_entity_number),
       );
     return answerOf(q, cityOf, "candidates", sameOf(q, exact).length, [...firsts, ...others]);
   }
@@ -594,7 +595,7 @@ const answerByFuzzy = (
     q.core,
   );
   const local = topByScore(
-    rows.filter((p) => q.on("city_search") && q.cityCodes.has(p.lg_code)),
+    rows.filter((p) => q.on("city_search") && q.cityCodes.has(p.local_government_code)),
     idf,
     q.core,
   );
@@ -631,7 +632,7 @@ const answerByFuzzy = (
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
         b.score - a.score ||
-        a.p.corporate_number.localeCompare(b.p.corporate_number),
+        a.p.legal_entity_number.localeCompare(b.p.legal_entity_number),
     );
   // 今の商号と旧商号の両方で候補になった法人は、前に並んだ方だけを残す
   const ranked = firstPerCompany(sorted, (r) => r.p);
@@ -681,7 +682,7 @@ export const forwardMany = async (
     if (!q.on("prefix_owner") || q.lf !== null || exact.length > 0) return null;
     return ownerOf(q.core, await loadPublicBodies(read), read, (p) => usable(q, p));
   };
-  const cityOf = new Map(cities.map((c) => [c.lg_code, c]));
+  const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const exact = await Promise.all(
     queries.map(async (q) =>
       q.core === ""

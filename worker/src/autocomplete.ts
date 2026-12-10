@@ -1,6 +1,6 @@
 // 商号の途中までの入力から、前方一致する法人の候補を返す。索引は models/forward/mart/autocomplete_*.sql の dbt のモデルを
-// 静的アセットに置いたもの。入力が法人の多い接頭辞 (autocomplete_dense) なら前もって並べた上位の候補 (autocomplete_top) を、
-// そうでなければその接頭辞の行 (autocomplete_leaf) を 1 つのファイルから読んで並べる。
+// 静的アセットに置いたもの。入力が法人の多い接頭辞 (autocomplete_dense_prefixes) なら前もって並べた上位の候補 (autocomplete_top_candidates) を、
+// そうでなければその接頭辞の行 (autocomplete_leaf_candidates) を 1 つのファイルから読んで並べる。
 // 前方一致する法人が limit に足りなければ、正引きの近い商号の候補 (誤字・途中の一致・旧商号) で埋める
 // (候補を出すことを、出した候補の正しさより優先する)
 import { type RowReader } from "./assets";
@@ -17,12 +17,12 @@ type Kind = "name" | "furigana";
 type Row = {
   key: string;
   kind: Kind;
-  corporate_number: string;
+  legal_entity_number: string;
   /** EDINET の提出者の資本金。提出者でない法人は null (列の無い前の索引では undefined) */
   edinet_capital: number | null;
   name: string;
   furigana: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   street_number: string | null;
 };
 
@@ -54,16 +54,16 @@ let cachedDense: Set<string> | null = null;
  */
 const loadDense = async (read: RowReader): Promise<Set<string>> => {
   if (cachedDense) return cachedDense;
-  const rows = await read<{ prefix: string }>("data/autocomplete_dense.parquet");
+  const rows = await read<{ prefix: string }>("data/autocomplete_dense_prefixes.parquet");
   cachedDense = new Set(rows.map((r) => r.prefix));
   return cachedDense;
 };
 
-/** 前方一致した文字列の短い順、商号が先、法人番号の順 (autocomplete_top の rank・autocomplete_leaf の並びと同じ) */
+/** 前方一致した文字列の短い順、商号が先、法人番号の順 (autocomplete_top_candidates の rank・autocomplete_leaf_candidates の並びと同じ) */
 const byLength = (a: Row, b: Row) =>
   Array.from(a.key).length - Array.from(b.key).length ||
   Number(a.kind === "furigana") - Number(b.kind === "furigana") ||
-  a.corporate_number.localeCompare(b.corporate_number);
+  a.legal_entity_number.localeCompare(b.legal_entity_number);
 
 /** EDINET の提出者の資本金の大きい順 */
 const byCapital = (a: Row, b: Row) =>
@@ -75,7 +75,7 @@ const rankLeaf = (rows: readonly Row[], key: string): Row[] => {
   return rows
     .filter((r) => r.key.startsWith(key))
     .toSorted(byLength)
-    .filter((r) => !seen.has(r.corporate_number) && seen.add(r.corporate_number));
+    .filter((r) => !seen.has(r.legal_entity_number) && seen.add(r.legal_entity_number));
 };
 
 /**
@@ -87,12 +87,12 @@ const pick = (rows: readonly Row[], limit: number): Row[] => {
     .filter((r) => r.edinet_capital != null)
     .toSorted(byCapital)
     .slice(0, Math.ceil(limit / 2));
-  const chosen = new Set(filers.map((r) => r.corporate_number));
-  const rest = rows.filter((r) => !chosen.has(r.corporate_number)).toSorted(byLength);
+  const chosen = new Set(filers.map((r) => r.legal_entity_number));
+  const rest = rows.filter((r) => !chosen.has(r.legal_entity_number)).toSorted(byLength);
   return [...filers, ...rest].slice(0, limit);
 };
 
-/** 入力の文字列 key が始まる、autocomplete_dense に無い最も短い接頭辞 (autocomplete_leaf の leaf) */
+/** 入力の文字列 key が始まる、autocomplete_dense_prefixes に無い最も短い接頭辞 (autocomplete_leaf_candidates の leaf) */
 const leafOf = (key: string, dense: ReadonlySet<string>): string => {
   const chars = Array.from(key);
   const length = chars.findIndex((_, i) => !dense.has(chars.slice(0, i + 1).join("")));
@@ -111,31 +111,31 @@ export const autocomplete = async (
   const rows = dense.has(key)
     ? (
         await read<Row & { prefix: string }>(
-          `data/autocomplete_top/${shardOf(key, TOP_SHARDS)}.parquet`,
+          `data/autocomplete_top_candidates/${shardOf(key, TOP_SHARDS)}.parquet`,
         )
       ).filter((r) => r.prefix === key)
     : await (async () => {
         const leaf = leafOf(key, dense);
         const all = await read<Row & { leaf: string }>(
-          `data/autocomplete_leaf/${shardOf(leaf, LEAF_SHARDS)}.parquet`,
+          `data/autocomplete_leaf_candidates/${shardOf(leaf, LEAF_SHARDS)}.parquet`,
         );
         return rankLeaf(
           all.filter((r) => r.leaf === leaf),
           key,
         );
       })();
-  const cityOf = new Map(cities.map((c) => [c.lg_code, c]));
+  const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const prefixed = pick(rows, limit).map((r): Suggestion => {
-    const city = r.lg_code ? cityOf.get(r.lg_code) : undefined;
+    const city = r.local_government_code ? cityOf.get(r.local_government_code) : undefined;
     const match = r.key === key ? "exact" : "prefix";
     return {
-      corporate_number: r.corporate_number,
+      corporate_number: r.legal_entity_number,
       name: r.name,
       furigana: r.furigana ?? null,
-      prefecture: city?.prefecture_name ?? null,
-      city: city?.city_name ?? null,
+      prefecture: city?.prefecture ?? null,
+      city: city?.city_and_county ?? null,
       street_number: r.street_number ?? null,
-      lg_code: r.lg_code ?? null,
+      lg_code: r.local_government_code ?? null,
       evidence: r.kind === "name" ? { name: match } : { furigana: match },
     };
   });

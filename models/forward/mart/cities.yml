@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: cities
+    access: public
+    columns:
+      - name: local_government_code
+        data_type: varchar
+      - name: prefecture
+        data_type: varchar
+      - name: city_and_county
+        data_type: varchar

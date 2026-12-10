@@ -46,15 +46,15 @@ def load_queries(con: duckdb.DuckDBPyConnection, edinet: str) -> None:
 
 def write_former(con: duckdb.DuckDBPyConnection, catalog: str, out: str) -> None:
     con.execute(f"ATTACH '{catalog.replace(chr(39), chr(39) * 2)}' AS cr (READ_ONLY)")
-    # former_name は今の商号も持つ (company_core が今の商号と比べて除く) ので、法人番号の今の商号も除く。
+    # former_name は今の商号も持つ (company_cores が今の商号と比べて除く) ので、法人番号の今の商号も除く。
     # EDINET の提出者名が前の商号のままの会社では、提出者名と比べるだけだと今の商号が旧商号として残る。
     # 比較と重複の除去には索引と同じ正規化 (商号の本体) を使う
     rows = con.execute(f"""
         WITH f AS (
             SELECT qid, truth, f.name, address, {MACROS.core_name('f.name')} AS core
             FROM query
-            JOIN cr.forward.former_name f ON f.corporate_number = query.truth
-            JOIN cr.forward.company_name c ON c.corporate_number = query.truth
+            JOIN cr.forward.former_names f ON f.legal_entity_number = query.truth
+            JOIN cr.forward.company_names c ON c.legal_entity_number = query.truth
             WHERE {MACROS.core_name('f.name')} NOT IN (query.core, {MACROS.core_name('c.name')})
         )
         SELECT truth, min(name), address FROM f GROUP BY qid, truth, address, core ORDER BY qid, min(name)

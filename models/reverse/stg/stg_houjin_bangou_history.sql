@@ -1,2 +1,3 @@
--- houjin_bangou.main.mart_houjin_bangou_history を読む。Queria の公開データセットの表をこのデータセットの raw とみなす
-SELECT * FROM houjin_bangou.main.mart_houjin_bangou_history
+-- houjin_bangou.legal_entities.legal_entity_number_changes を読む。Queria の公開データセットの表をこのデータセットの raw とみなす
+SELECT * RENAME (name_kana AS furigana)
+FROM houjin_bangou.legal_entities.legal_entity_number_changes
