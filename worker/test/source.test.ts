@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { r2Store } from "@queria-io/fdl-js";
+import { r2Store } from "@queria-io/fdl";
 
 import { loadIndex, type StoreAt } from "../src/source";
 
@@ -17,7 +17,7 @@ const dataset = (prefix: string, table: object): StoreAt => {
       tables: { bytes: 0, sha256: "" },
     }),
     [`${prefix}versions/${ID}/tables.json`]: JSON.stringify({
-      tables: { "reverse.company": table },
+      tables: { "reverse.companies": table },
     }),
   };
   const bucket = {
@@ -28,12 +28,12 @@ const dataset = (prefix: string, table: object): StoreAt => {
 
 describe("loadIndex", () => {
   it("main が指すバージョンの tables.json からファイルを引く", async () => {
-    const files = [{ path: "reverse/company/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
+    const files = [{ path: "reverse/companies/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
     expect(await loadIndex(dataset("r/", { files }), "r/")).toMatchObject({
       version: ID,
       tables: {
-        "reverse.company": [
-          { key: "tables/reverse/company/a.parquet", rows: 1, bytes: 10, footerBytes: 2 },
+        "reverse.companies": [
+          { key: "tables/reverse/companies/a.parquet", rows: 1, bytes: 10, footerBytes: 2 },
         ],
       },
     });
@@ -44,7 +44,7 @@ describe("loadIndex", () => {
     const files = [{ path: "a.parquet", rows: 1, bytes: 10, deletes }];
     expect(await loadIndex(dataset("s/", { files }), "s/")).toMatchObject({
       tables: {
-        "reverse.company": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
+        "reverse.companies": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
       },
     });
   });

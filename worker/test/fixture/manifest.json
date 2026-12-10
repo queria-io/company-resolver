@@ -1,32 +1,32 @@
 {
   "version": "local",
   "tables": {
-    "reverse.company": [
-      "reverse/company__dbt_tmp/shard=001/ducklake-01a24f36-56ea-77c9-b3eb-91ca7be6e2a8.parquet",
-      "reverse/company__dbt_tmp/shard=002/ducklake-01a24f36-56ea-7722-9074-e9c8552348ce.parquet",
-      "reverse/company__dbt_tmp/shard=003/ducklake-01a24f36-56ea-702b-ba32-df81e1623efc.parquet",
-      "reverse/company__dbt_tmp/shard=004/ducklake-01a24f36-56ea-7fbe-83f5-09f12ed60265.parquet",
-      "reverse/company__dbt_tmp/shard=005/ducklake-01a24f36-56ea-7208-94ba-882261e728b2.parquet",
-      "reverse/company__dbt_tmp/shard=006/ducklake-01a24f36-56ea-7ea6-8071-6123b8d8c610.parquet",
-      "reverse/company__dbt_tmp/shard=007/ducklake-01a24f36-56eb-78e9-8bfd-0c5409741740.parquet",
-      "reverse/company__dbt_tmp/shard=008/ducklake-01a24f36-56eb-77fd-8d85-722a383f65a0.parquet",
-      "reverse/company__dbt_tmp/shard=009/ducklake-01a24f36-56eb-7c5c-843c-34961f5629cf.parquet",
-      "reverse/company__dbt_tmp/shard=011/ducklake-01a24f36-56eb-7d04-aa3b-43a6898956d2.parquet",
-      "reverse/company__dbt_tmp/shard=012/ducklake-01a24f36-56eb-7238-9107-0acec6ac1bfe.parquet",
-      "reverse/company__dbt_tmp/shard=013/ducklake-01a24f36-56eb-7c23-af96-39bb9c7242a4.parquet",
-      "reverse/company__dbt_tmp/shard=014/ducklake-01a24f36-56eb-7e8f-a8a4-3fa27a53ae1f.parquet",
-      "reverse/company__dbt_tmp/shard=015/ducklake-01a24f36-56ec-7686-abef-64adb12d2f2b.parquet",
-      "reverse/company__dbt_tmp/shard=016/ducklake-01a24f36-56ec-7fe2-b45b-798fdab183d6.parquet",
-      "reverse/company__dbt_tmp/shard=017/ducklake-01a24f36-56ec-7490-aa39-8d04e3c53677.parquet",
-      "reverse/company__dbt_tmp/shard=018/ducklake-01a24f36-56ec-7dee-a19f-09174cfe0b20.parquet",
-      "reverse/company__dbt_tmp/shard=101/ducklake-01a24f36-56ec-763f-b9eb-9ae89708883c.parquet",
-      "reverse/company__dbt_tmp/shard=201/ducklake-01a24f36-56ec-7dbe-aa09-4c15ab1e43d1.parquet",
-      "reverse/company__dbt_tmp/shard=202/ducklake-01a24f36-56ec-707e-8a87-87c748b46387.parquet",
-      "reverse/company__dbt_tmp/shard=203/ducklake-01a24f36-56ed-7e28-aab8-9c32589030a8.parquet",
-      "reverse/company__dbt_tmp/shard=204/ducklake-01a24f36-56ed-7743-b0d1-f513ce792412.parquet"
+    "reverse.companies": [
+      "reverse/companies__dbt_tmp/shard=001/ducklake-01a25a1c-71b8-7f43-acea-0e90b3f57874.parquet",
+      "reverse/companies__dbt_tmp/shard=002/ducklake-01a25a1c-71b8-7dae-81f5-c8a3c227b848.parquet",
+      "reverse/companies__dbt_tmp/shard=003/ducklake-01a25a1c-71b9-763d-8272-c2407f8c4f81.parquet",
+      "reverse/companies__dbt_tmp/shard=004/ducklake-01a25a1c-71b9-73f7-9232-a595357a1e1e.parquet",
+      "reverse/companies__dbt_tmp/shard=005/ducklake-01a25a1c-71b9-7c1b-abe0-822357017003.parquet",
+      "reverse/companies__dbt_tmp/shard=006/ducklake-01a25a1c-71b9-780a-8fd8-46fd8e42879a.parquet",
+      "reverse/companies__dbt_tmp/shard=007/ducklake-01a25a1c-71b9-7402-bf2a-1c56481a2f2a.parquet",
+      "reverse/companies__dbt_tmp/shard=008/ducklake-01a25a1c-71b9-7fca-9817-aa58471ddc20.parquet",
+      "reverse/companies__dbt_tmp/shard=009/ducklake-01a25a1c-71b9-7647-84ee-7531e1b7fff3.parquet",
+      "reverse/companies__dbt_tmp/shard=011/ducklake-01a25a1c-71ba-7b72-8b21-8edc88e9b6c5.parquet",
+      "reverse/companies__dbt_tmp/shard=012/ducklake-01a25a1c-71ba-7df4-9fd2-d1835872018f.parquet",
+      "reverse/companies__dbt_tmp/shard=013/ducklake-01a25a1c-71ba-77e1-a131-afd360fe308b.parquet",
+      "reverse/companies__dbt_tmp/shard=014/ducklake-01a25a1c-71ba-7753-8073-fa7795f36570.parquet",
+      "reverse/companies__dbt_tmp/shard=015/ducklake-01a25a1c-71ba-78b4-b1e5-99dc57481323.parquet",
+      "reverse/companies__dbt_tmp/shard=016/ducklake-01a25a1c-71ba-7832-bb68-b48988658507.parquet",
+      "reverse/companies__dbt_tmp/shard=017/ducklake-01a25a1c-71ba-7181-92b3-e878c494809d.parquet",
+      "reverse/companies__dbt_tmp/shard=018/ducklake-01a25a1c-71bb-7a98-82ea-6b2c19554da6.parquet",
+      "reverse/companies__dbt_tmp/shard=101/ducklake-01a25a1c-71bb-7ae5-96a4-0b56e899d962.parquet",
+      "reverse/companies__dbt_tmp/shard=201/ducklake-01a25a1c-71bb-747e-a669-618b59fb5ee6.parquet",
+      "reverse/companies__dbt_tmp/shard=202/ducklake-01a25a1c-71bb-771a-8651-d535b317a41b.parquet",
+      "reverse/companies__dbt_tmp/shard=203/ducklake-01a25a1c-71bb-7a74-8a44-43c88305d47d.parquet",
+      "reverse/companies__dbt_tmp/shard=204/ducklake-01a25a1c-71bb-73e5-9774-bccf583b292f.parquet"
     ],
-    "reverse.security": [
-      "reverse/security__dbt_tmp/ducklake-01a24f36-5794-7fbc-8a2d-7a6be852611a.parquet"
+    "reverse.securities": [
+      "reverse/securities__dbt_tmp/ducklake-01a25a1c-726b-7ab5-8b7f-bcde4fa23f89.parquet"
     ]
   }
 }

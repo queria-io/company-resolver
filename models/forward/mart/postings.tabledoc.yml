@@ -1,0 +1,27 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 商号の bigram 索引
+  en: Company name bigram index
+description:
+  ja: |-
+    商号を 2 文字ずつに分けた並び（bigram）ごとの法人の一覧です。法人格と空白・中黒・ハイフン類を除き、英字を大文字に、小書きの仮名を大きい仮名に正規化した商号と旧商号から作ります。
+
+    - bigram と local_government_code の順に並べています。法人の商号・法人格は company_cores にあります
+  en: |-
+    A list of corporations for each bigram, a pair of consecutive characters of a name. It is built from current and former names, normalized by removing the corporate type, spaces, middle dots and hyphens, uppercasing Latin letters, and converting small kana to full-size kana.
+
+    - Rows are sorted by bigram and local_government_code. Names and corporate types are in company_cores
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: g
+    title: bigram
+  - name: local_government_code
+    title: 全国地方公共団体コード
+    description: "本店所在地の市区町村"
+  - name: legal_entity_number
+    title: 法人番号
+  - name: core
+    title: 商号の本体
+    description: "bigram を作った商号 (旧商号を含む) の本体"

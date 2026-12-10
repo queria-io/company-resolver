@@ -1,0 +1,20 @@
+version: 2
+
+models:
+  - name: company_cores
+    access: public
+    columns:
+      - name: legal_entity_number
+        data_type: varchar
+      - name: core
+        data_type: varchar
+      - name: legal_form
+        data_type: varchar
+      - name: local_government_code
+        data_type: varchar
+      - name: name
+        data_type: varchar
+      - name: former
+        data_type: varchar
+      - name: town
+        data_type: integer

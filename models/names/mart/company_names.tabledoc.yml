@@ -1,0 +1,34 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 法人の商号（正規化済み）
+  en: Company names (normalized)
+description:
+  ja: |-
+    現存する法人の商号とフリガナを NFKC で正規化したものと、本店所在地の市区町村です。正引きと候補の検索の索引の元になります。
+  en: |-
+    Registered names and furigana readings of existing corporations, normalized with NFKC, together with the city of the head office. This is the source of the indexes for forward lookup and autocomplete.
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: legal_entity_number
+    title: 法人番号
+    description: "13 桁"
+  - name: name
+    title: 商号
+    description: "NFKC で正規化した商号"
+  - name: prefecture
+    title: 都道府県名
+  - name: city_and_county
+    title: 市区町村名
+  - name: local_government_code
+    title: 全国地方公共団体コード
+    description: "6 桁（検査数字あり）"
+  - name: furigana
+    title: フリガナ
+    description: "NFKC で正規化したフリガナ。法人番号公表サイトに無い法人は NULL"
+  - name: street_number
+    title: 丁目番地等
+  - name: town
+    title: 町字の番号
+    description: "丁目番地等の先頭の町字（大字・字を除き、仮名を大きい片仮名に統一したもの）から作った番号（0〜65520）。正引きで住所の町字を比較するのに使う。町字が無ければ NULL"

@@ -76,11 +76,11 @@ export const cityBucket = (lgCode: string, n: number): number => (Number(lgCode)
 
 /** 町字の終わり: 最初の数字か、漢数字の丁目 */
 const TOWN_END = /[0-9]|[一二三四五六七八九十ニ]+丁目/;
-/** 町字の番号の数。素数にする (models/names/company_name.py の TOWN_KEYS と同じ値) */
+/** 町字の番号の数。素数にする (models/names/mart/company_names.py の TOWN_KEYS と同じ値) */
 const TOWN_KEYS = 65521;
 
 /**
- * 市区町村より後ろの住所の先頭の町字の番号 (models/names/company_name.py の town_of)。大字・字を除き、
+ * 市区町村より後ろの住所の先頭の町字の番号 (models/names/mart/company_names.py の town_of)。大字・字を除き、
  * 仮名を大きい片仮名に揃えてから shardOf で畳む。町字が無ければ null
  */
 export const townOf = (rest: string): number | null => {

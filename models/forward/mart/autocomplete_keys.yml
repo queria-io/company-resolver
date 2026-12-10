@@ -1,0 +1,14 @@
+version: 2
+
+models:
+  - name: autocomplete_keys
+    access: public
+    columns:
+      - name: legal_entity_number
+        data_type: varchar
+      - name: edinet_capital
+        data_type: integer
+      - name: key
+        data_type: varchar
+      - name: kind
+        data_type: varchar

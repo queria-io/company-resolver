@@ -1,10 +1,17 @@
 $schema: https://tabledoc.queria.io/schemas/dataset/v1.json
 name: company_resolver
-title: 法人名寄せ用 索引
-description: |-
-  企業名から法人番号を照合するための索引と、法人番号から法人の状態・旧商号・旧所在地・適格請求書発行事業者の登録を引くためのテーブル、証券コード（米国はティッカー）から会社の ID を引くテーブルです。Queria Company Resolver（company-resolver.queria.io）がこのテーブルを読みます。
+title:
+  ja: 法人名寄せ用 索引
+  en: Company name resolution index
+description:
+  ja: |-
+    企業名から法人番号を照合するための索引、法人番号から法人の状態・旧商号・旧所在地・適格請求書発行事業者の登録を取得するためのテーブル、証券コード（米国はティッカー）から会社の ID を取得するためのテーブルです。Queria Company Resolver（company-resolver.queria.io）がこれらのテーブルを読みます。
 
-  出典：国税庁法人番号公表サイト（国税庁）、国税庁適格請求書発行事業者公表サイト（国税庁）、EDINET（金融庁）、U.S. Securities and Exchange Commission, EDGAR（SEC が内容を保証するものではありません）。Queria が加工したものです。国税庁のデータは公共データ利用規約（第1.0版）に準拠した利用条件のもとで再配布しています。最新性・正確性・完全性等が保証されたものではありません。
+    出典：国税庁法人番号公表サイト（国税庁）、国税庁適格請求書発行事業者公表サイト（国税庁）、EDINET（金融庁）、U.S. Securities and Exchange Commission, EDGAR（SEC が内容を保証するものではありません）。Queria が加工したものです。国税庁のデータは公共データ利用規約（第1.0版）に準拠した利用条件のもとで再配布しています。最新性・正確性・完全性等が保証されたものではありません。
+  en: |-
+    Indexes for matching company names to corporate numbers, tables for looking up a corporation's status, former names, former addresses and qualified invoice issuer registration from its corporate number, and a table for looking up a company ID from a securities code (a ticker in the US). Queria Company Resolver (company-resolver.queria.io) reads these tables.
+
+    Sources: National Tax Agency Corporate Number Publication Site, National Tax Agency Qualified Invoice Issuer Publication Site, EDINET (Financial Services Agency), U.S. Securities and Exchange Commission, EDGAR (the SEC does not guarantee the content). Processed by Queria. National Tax Agency data is redistributed under terms based on the Public Data License (version 1.0). Timeliness, accuracy and completeness are not guaranteed.
 image: cover.png
 topics:
   - 法人番号

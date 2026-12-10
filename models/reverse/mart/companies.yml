@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: companies
+    access: public
+    columns:
+      - name: shard
+        data_type: varchar
+      - name: legal_entity_number
+        data_type: varchar
+      - name: name
+        data_type: varchar
+      - name: furigana
+        data_type: varchar
+      - name: kind
+        data_type: varchar
+      - name: postal_code
+        data_type: varchar
+      - name: prefecture
+        data_type: varchar
+      - name: city_and_county
+        data_type: varchar
+      - name: street_number
+        data_type: varchar
+      - name: local_government_code
+        data_type: varchar
+      - name: assignment_date
+        data_type: date
+      - name: close_date
+        data_type: date
+      - name: close_cause
+        data_type: varchar
+      - name: successor_legal_entity_number
+        data_type: varchar
+      - name: former_names
+        data_type: struct(name varchar, until date)[]
+      - name: former_addresses
+        data_type: struct(prefecture varchar, city_and_county varchar, street_number varchar, local_government_code varchar, until date)[]
+      - name: invoice
+        data_type: struct(registration_number varchar, status varchar, registration_date date, expire_date date, disposal_date date, as_of date)

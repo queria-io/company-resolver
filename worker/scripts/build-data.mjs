@@ -1,6 +1,6 @@
 // 正引きの索引を public/data/ に置き、Worker の静的アセットとして一緒にデプロイする。
 // 静的アセットは丸ごとしか読めないので、dbt の表 (分けずに書いてある) を DuckDB で読み、shard などの列で
-// ファイルに分ける。置き場所は列の値で決まり (data/posting_common/{common_id}/{bucket}.parquet など)、
+// ファイルに分ける。置き場所は列の値で決まり (data/common_postings/{common_id}/{bucket}.parquet など)、
 // Worker はパスを組み立てて読む (src/forward.ts)。
 //
 // 使い方:
@@ -19,42 +19,42 @@ import { DuckDBInstance } from "@duckdb/node-api";
  */
 const TABLES = [
   {
-    name: "exact_name",
+    name: "exact_names",
     shard: { key: "core", n: 8192 },
     by: ["shard"],
-    order: "shard, core, lg_code, corporate_number",
+    order: "shard, core, local_government_code, legal_entity_number",
   },
-  { name: "gram", shard: { key: "g", n: 1024 }, by: ["shard"], order: "shard, g" },
+  { name: "grams", shard: { key: "g", n: 1024 }, by: ["shard"], order: "shard, g" },
   {
-    name: "posting_rare",
+    name: "rare_postings",
     shard: { key: "g", n: 8192 },
     by: ["shard"],
-    order: "shard, g, lg_code, corporate_number",
+    order: "shard, g, local_government_code, legal_entity_number",
   },
   {
-    name: "posting_common",
+    name: "common_postings",
     by: ["common_id", "bucket"],
-    order: "common_id, bucket, lg_code, corporate_number",
+    order: "common_id, bucket, local_government_code, legal_entity_number",
   },
-  { name: "city", by: [], order: "lg_code" },
+  { name: "cities", by: [], order: "local_government_code" },
   // 候補の検索 (src/autocomplete.ts)。表の無いバージョンでは置かず、Worker は候補を返さない
-  { name: "autocomplete_dense", by: [], order: "prefix", optional: true },
+  { name: "autocomplete_dense_prefixes", by: [], order: "prefix", optional: true },
   {
-    name: "autocomplete_top",
+    name: "autocomplete_top_candidates",
     shard: { key: "prefix", n: 1024 },
     by: ["shard"],
     order: "shard, prefix, rank",
     optional: true,
   },
   {
-    name: "autocomplete_leaf",
+    name: "autocomplete_leaf_candidates",
     shard: { key: "leaf", n: 8192 },
     by: ["shard"],
-    order: "shard, leaf, length(key), kind = 'furigana', corporate_number",
+    order: "shard, leaf, length(key), kind = 'furigana', legal_entity_number",
     optional: true,
   },
   // 規則 prefix_owner の機関の側に使う。表の無いバージョンでは置かず、Worker は機関を先頭の持ち主にしない
-  { name: "public_body", by: [], order: "corporate_number", optional: true },
+  { name: "public_bodies", by: [], order: "legal_entity_number", optional: true },
 ];
 /** 静的アセットの 1 ファイルの上限 */
 const MAX_BYTES = 25 * 1024 * 1024;

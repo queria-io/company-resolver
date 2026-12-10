@@ -1,0 +1,16 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 法人の多い接頭辞
+  en: High-volume autocomplete prefixes
+description:
+  ja: |-
+    前方一致する法人が 256 社を超える接頭辞の一覧です。候補の検索は、入力がこの一覧にあれば autocomplete_top_candidates を、無ければ autocomplete_leaf_candidates を読みます。
+  en: |-
+    Prefixes that match more than 256 corporations. Autocomplete reads autocomplete_top_candidates when the input is in this list, and autocomplete_leaf_candidates otherwise.
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: prefix
+    title: 接頭辞
+    description: "autocomplete_keys の文字列の先頭 24 文字まで"

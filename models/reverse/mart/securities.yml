@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: securities
+    access: public
+    columns:
+      - name: country
+        data_type: varchar
+      - name: code
+        data_type: varchar
+      - name: id
+        data_type: varchar
+      - name: name
+        data_type: varchar
+      - name: exchange
+        data_type: varchar

@@ -1,0 +1,10 @@
+version: 2
+
+models:
+  - name: former_names
+    access: public
+    columns:
+      - name: legal_entity_number
+        data_type: varchar
+      - name: name
+        data_type: varchar

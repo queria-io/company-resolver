@@ -1,5 +1,5 @@
 // 逆引きの索引の置き場と、法人番号から法人・証券コードから会社を引く処理。/v1/reverse・/v1/securities とジョブの結果の列が使う
-import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl-js";
+import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl";
 
 import { type Company, reverse } from "./reverse";
 import { type Country, type Security, securities } from "./securities";

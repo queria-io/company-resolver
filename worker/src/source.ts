@@ -5,7 +5,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-js";
+} from "@queria-io/fdl";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
@@ -13,11 +13,11 @@ export type StoreAt = (prefix: string) => Store;
 // 逆引きの索引のファイルの置き場を引く (正引きの索引は静的アセット。src/assets.ts)。Worker が知るのは置き場 (DATA_SOURCE) だけにする。
 //   - 「…/」: FDL のデータセット (Queria の company_resolver)。refs/heads/main が指すバージョンの
 //     tables.json (テーブルごとのファイル一覧) から引く。毎月の Sync で main が進めば、デプロイなしで読む先が切り替わる
-//   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.company": ["reverse/company/shard=001/a.parquet"], … } }。
+//   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.companies": ["reverse/companies/shard=001/a.parquet"], … } }。
 //     パスは目録からの相対。テストで使う
 
 /** Worker が読むテーブル (スキーマ.テーブル)。dbt のモデル (models/) と同じ名前 */
-export const TABLES = ["reverse.company", "reverse.security"] as const;
+export const TABLES = ["reverse.companies", "reverse.securities"] as const;
 export type Table = (typeof TABLES)[number];
 
 /** store の中のキーと、分かればファイルの大きさとフッターの長さ (目録はキーだけを書く) */
