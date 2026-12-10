@@ -1,4 +1,4 @@
--- 商号の正規化。Worker の src/normalize.ts と同じ規則にする (NFKC は models/names/company_names.py で済ませる)
+-- 商号の正規化。Worker の src/normalize.ts と同じ規則にする (NFKC は models/names/mart/company_names.py で済ませる)
 
 -- 法人格 (株式会社・有限会社・合同会社・合資会社・合名会社と、その略記)。無ければ NULL
 {% macro legal_form(s) -%}

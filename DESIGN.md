@@ -86,7 +86,7 @@ API は正引き（`/v1/forward`、企業名などから法人番号の候補を
 ### 3. データモデル
 
 - 法人はすべて法人番号で結合する。出典が増えても新しい結合キーは作らない
-- 住所の比較は、市区町村は lg_code、町字は町字の文字列から作った番号（`names.company_names` の `town`、0〜65520）で行う。番号は索引の行に持たせ、1 件の照合でジオコーダーを呼ばない。番号の作り方は `models/names/company_name.py` の `town_of` と `worker/src/normalize.ts` の `townOf` で同じにする
+- 住所の比較は、市区町村は lg_code、町字は町字の文字列から作った番号（`names.company_names` の `town`、0〜65520）で行う。番号は索引の行に持たせ、1 件の照合でジオコーダーを呼ばない。番号の作り方は `models/names/mart/company_names.py` の `town_of` と `worker/src/normalize.ts` の `townOf` で同じにする
 - 行ごとに出典を記録する
 
 ### 4. 説明可能性
