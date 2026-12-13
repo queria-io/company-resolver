@@ -45,7 +45,7 @@ describe("/v1/securities/{code}", () => {
       source: {
         dataset: "queria/company_resolver",
         version: "local",
-        attribution: [EDINET_ATTRIBUTION],
+        attribution: EDINET_ATTRIBUTION,
       },
     });
   });
@@ -65,7 +65,7 @@ describe("/v1/securities/{code}", () => {
       source: {
         dataset: "queria/company_resolver",
         version: "local",
-        attribution: [SEC_ATTRIBUTION],
+        attribution: SEC_ATTRIBUTION,
       },
     });
   });

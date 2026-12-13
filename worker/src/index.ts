@@ -1,10 +1,15 @@
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
-import { type Context, Hono, type MiddlewareHandler } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import {
+  type ApiBindings,
+  apiApp,
+  ApiError,
+  errorResponse,
+  fail,
+  tierOf,
+} from "@queria-io/api-kit";
+import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
-import { HTTPException } from "hono/http-exception";
 
 import { type AssetLog, assetFiles, loadVersion, rowReader } from "./assets";
 import {
@@ -32,26 +37,23 @@ import { isCorporateNumber } from "./reverse";
 import { COUNTRIES, normalizeCode } from "./securities";
 import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
-import { checkKey, type KeyCheckResult, type KeyService } from "./keys";
-
-type KeyTier = Extract<KeyCheckResult, { ok: true }>["tier"];
 
 /** DataEnv は逆引きの索引 (Parquet) の置き場 (src/lookup.ts) */
-export type Env = DataEnv & {
-  /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
-  ASSETS: Fetcher;
-  /** API キーの照合と回数の上限 (src/keys.ts)。テストでは無い */
-  KEYS?: KeyService;
-  /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
-  BATCH_LIMITER?: RateLimit;
-  /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
-  JOBS: R2Bucket;
-  /** 大きな CSV の照合のセグメントとチャンクを積むキュー */
-  JOB_QUEUE: Queue<JobMessage>;
-  /** IP ごとの、ジョブを作る回数の上限。テストでは無い */
-  JOB_LIMITER?: RateLimit;
-};
+export type Env = DataEnv &
+  ApiBindings & {
+    /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
+    ASSETS: Fetcher;
+    /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
+    BATCH_LIMITER?: RateLimit;
+    /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
+    JOBS: R2Bucket;
+    /** 大きな CSV の照合のセグメントとチャンクを積むキュー */
+    JOB_QUEUE: Queue<JobMessage>;
+    /** IP ごとの、ジョブを作る回数の上限。テストでは無い */
+    JOB_LIMITER?: RateLimit;
+  };
 
+const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 20;
 /**
  * まとめて照合する問い合わせの数の上限。1 回の呼び出しの CPU 時間と、URL で渡すときの長さ (Cloudflare の
@@ -65,95 +67,36 @@ const MAX_ADDRESS_LENGTH = 200;
 /** /v1/forward/batch の本文の大きさの上限 (MAX_BATCH 件 × name と address の上限に余裕を足したもの) */
 const MAX_BATCH_BODY_BYTES = 64 * 1024;
 
-type AppEnv = { Bindings: Env; Variables: { tier: KeyTier } };
+type AppEnv = { Bindings: Env };
 
-const app = new Hono<AppEnv>();
+const app = apiApp<AppEnv>("company-resolver");
 
-/** エラーの code。一度出したら意味を変えない */
-export type ErrorCode =
-  | "invalid_request"
-  | "invalid_key"
-  | "key_suspended"
-  | "origin_not_allowed"
-  | "pro_required"
-  | "not_found"
-  | "job_running"
-  | "payload_too_large"
-  | "rate_limited"
-  | "internal";
+const RATE_LIMITED = "Too many calls. Wait a little and call again";
 
-const ERROR_STATUS: Record<ErrorCode, ContentfulStatusCode> = {
-  invalid_request: 400,
-  invalid_key: 401,
-  key_suspended: 403,
-  origin_not_allowed: 403,
-  pro_required: 403,
-  not_found: 404,
-  job_running: 409,
-  payload_too_large: 413,
-  rate_limited: 429,
-  internal: 500,
+/** limit を 1〜max の整数として読む。無ければ既定。誤りは文言を返す */
+const limitOf = (limit: unknown, max: number): number | string => {
+  if (limit === undefined || limit === null || limit === "") return DEFAULT_LIMIT;
+  const n = Number(limit);
+  return Number.isInteger(n) && n >= 1 && n <= max
+    ? n
+    : `limit must be an integer from 1 to ${max}`;
 };
 
-/** エラーの応答。本文は {"error": {"code", "message"}} */
-const fail = (c: Context, code: ErrorCode, message: string) =>
-  c.json({ error: { code, message } }, ERROR_STATUS[code]);
-
-const RATE_LIMITED = "呼び出しが多すぎます。少し待ってから呼んでください";
-
-app.onError((err, c) => {
-  if (err instanceof HTTPException) {
-    const code = (Object.keys(ERROR_STATUS) as ErrorCode[]).find(
-      (k) => ERROR_STATUS[k] === err.status,
-    );
-    return fail(c, code ?? "invalid_request", err.message || "要求を処理できません");
-  }
-  console.error(err);
-  return fail(c, "internal", "サーバーで問題が起きました");
-});
-
-app.notFound((c) => fail(c, "not_found", "パスが見つかりません"));
-
-// ブラウザの DuckDB (Queria の resolve_company) からも呼ぶ
-app.use("*", cors({ origin: "*", allowMethods: ["GET", "POST"] }));
-
-// DuckDB の read_json は GET の前に HEAD を送る。HEAD では照合せずに答え、索引を 2 回読まず、回数にも数えない
-// (Hono は HEAD を GET の処理に回すので、元の要求のメソッドで見分ける)
-const answerHead: MiddlewareHandler = async (c, next) =>
-  c.req.raw.method === "HEAD" ? c.body(null, 200, { "content-type": "application/json" }) : next();
-app.use("/v1/forward", answerHead);
-app.use("/v1/forward/batch", answerHead);
-app.use("/v1/autocomplete", answerHead);
-
-// API キーと Origin を照合し、回数の上限を数える (src/keys.ts)。索引を読む前に断る
-app.use("/v1/*", async (c, next) => {
-  if (c.req.method === "OPTIONS") return next();
-  const checked = await checkKey(c.env.KEYS, "company-resolver", c.req.raw);
-  if (!checked.ok) {
-    c.header("Cache-Control", "no-store");
-    return fail(c, checked.code, checked.message);
-  }
-  c.set("tier", checked.tier);
-  return next();
-});
-
-/** 問い合わせの検査。name は必須、limit は 1〜MAX_LIMIT に収める。誤りがあれば文言を返す */
+/** 問い合わせの検査。name は必須、limit は 1〜MAX_LIMIT。誤りがあれば文言を返す */
 const inputOf = (name: unknown, address: unknown, limit: unknown): Input | string => {
-  if (typeof name !== "string" || name.trim() === "") return "name は必須です";
+  if (typeof name !== "string" || name.trim() === "") return "name is required";
   if (Array.from(name.trim()).length > MAX_NAME_LENGTH) {
-    return `name は ${MAX_NAME_LENGTH} 文字以内にしてください`;
+    return `name must be at most ${MAX_NAME_LENGTH} characters`;
   }
   if (address !== undefined && address !== null && typeof address !== "string") {
-    return "address は文字列にしてください";
+    return "address must be a string";
   }
   if (typeof address === "string" && Array.from(address.trim()).length > MAX_ADDRESS_LENGTH) {
-    return `address は ${MAX_ADDRESS_LENGTH} 文字以内にしてください`;
+    return `address must be at most ${MAX_ADDRESS_LENGTH} characters`;
   }
-  return {
-    name: name.trim(),
-    address: address?.trim() || undefined,
-    limit: Math.min(MAX_LIMIT, Math.max(1, Number(limit ?? 5) || 5)),
-  };
+  const n = limitOf(limit, MAX_LIMIT);
+  if (typeof n === "string") return n;
+  return { name: name.trim(), address: address?.trim() || undefined, limit: n };
 };
 
 /** 静的アセットの索引を読む口と、読んだファイルの数・量 */
@@ -175,7 +118,7 @@ const assetHeaders = async (c: Context<AppEnv>, log: AssetLog, version: Promise<
 
 app.get("/v1/forward", async (c) => {
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
-  if (typeof input === "string") return fail(c, "invalid_request", input);
+  if (typeof input === "string") return fail("invalid_request", input);
   const { read, log, version } = assets(c.env.ASSETS);
   const answer = await forward(read, await loadCities(read), input);
   await assetHeaders(c, log, version);
@@ -185,11 +128,12 @@ app.get("/v1/forward", async (c) => {
 // 入力の途中から前方一致する法人の候補。name は商号の途中まで (平仮名・片仮名のフリガナも引ける)、limit は 1〜20 (既定 10)
 app.get("/v1/autocomplete", async (c) => {
   const name = c.req.query("name")?.trim() ?? "";
-  if (name === "") return fail(c, "invalid_request", "name は必須です");
+  if (name === "") return fail("invalid_request", "name is required");
   if (Array.from(name).length > MAX_NAME_LENGTH) {
-    return fail(c, "invalid_request", `name は ${MAX_NAME_LENGTH} 文字以内にしてください`);
+    return fail("invalid_request", `name must be at most ${MAX_NAME_LENGTH} characters`);
   }
-  const limit = Math.min(MAX_SUGGESTIONS, Math.max(1, Number(c.req.query("limit") ?? 10) || 10));
+  const limit = limitOf(c.req.query("limit"), MAX_SUGGESTIONS);
+  if (typeof limit === "string") return fail("invalid_request", limit);
   const { read, log, version } = assets(c.env.ASSETS);
   const candidates = await autocomplete(read, await loadCities(read), name, limit);
   await assetHeaders(c, log, version);
@@ -202,19 +146,19 @@ app.get("/v1/autocomplete", async (c) => {
 /** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */
 const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   if (!Array.isArray(queries) || queries.length === 0 || queries.length > MAX_BATCH) {
-    return fail(c, "invalid_request", `1〜${MAX_BATCH} 件の問い合わせを渡してください`);
+    return fail("invalid_request", `Pass 1 to ${MAX_BATCH} queries`);
   }
   const inputs: Input[] = [];
   // 応答の input は渡された値のまま返す (呼んだ側が元の表と結合できるように)
   const echoes: { name: string; address: string | null }[] = [];
   for (const [i, q] of queries.entries()) {
     if (typeof q !== "object" || q === null) {
-      return fail(c, "invalid_request", `queries[${i}]: 問い合わせはオブジェクトにしてください`);
+      return fail("invalid_request", `queries[${i}]: each query must be an object`);
     }
     const name = "name" in q ? q.name : undefined;
     const address = "address" in q ? q.address : undefined;
     const input = inputOf(name, address, "limit" in q ? q.limit : undefined);
-    if (typeof input === "string") return fail(c, "invalid_request", `queries[${i}]: ${input}`);
+    if (typeof input === "string") return fail("invalid_request", `queries[${i}]: ${input}`);
     inputs.push(input);
     echoes.push({
       name: String(name),
@@ -224,7 +168,7 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   // 回数は索引を読む問い合わせだけ数える (誤りのある問い合わせで上限を使わせない)
   const ip = c.req.header("cf-connecting-ip");
   if (c.env.BATCH_LIMITER && ip && !(await c.env.BATCH_LIMITER.limit({ key: ip })).success) {
-    return fail(c, "rate_limited", RATE_LIMITED);
+    return fail("rate_limited", RATE_LIMITED);
   }
   const { read, log, version } = assets(c.env.ASSETS);
   const answers = await forwardMany(read, await loadCities(read), inputs);
@@ -240,7 +184,7 @@ app.post(
   "/v1/forward/batch",
   bodyLimit({
     maxSize: MAX_BATCH_BODY_BYTES,
-    onError: (c) => fail(c, "payload_too_large", "本文が大きすぎます"),
+    onError: () => fail("payload_too_large", "The body is too large"),
   }),
   async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
@@ -257,7 +201,7 @@ app.get("/v1/forward/batch", async (c) => {
   const names = c.req.queries("name") ?? [];
   const addresses = c.req.queries("address");
   if (addresses && addresses.length !== names.length) {
-    return fail(c, "invalid_request", "address は name と同じ数だけ渡してください");
+    return fail("invalid_request", "Pass as many address values as name values");
   }
   const limit = c.req.query("limit");
   return forwardBatch(
@@ -272,21 +216,21 @@ const JOB_ERROR_CODE = {
   400: "invalid_request",
   413: "payload_too_large",
   429: "rate_limited",
-} as const satisfies Record<number, ErrorCode>;
+} as const;
 
 app.post("/v1/jobs", async (c) => {
   // 大きな CSV の照合は Pro のキーだけ。照合しないとき (KEYS が無いテスト・手元) は通す
-  if (c.env.KEYS && c.get("tier") !== "pro") {
-    return fail(c, "pro_required", "CSV の一括照合は Pro の API キーで呼んでください");
+  if (c.env.KEYS && tierOf(c) !== "pro") {
+    return errorResponse(new ApiError("pro_required", "CSV jobs need a Pro API key", 403));
   }
   const length = Number(c.req.header("content-length") ?? 0);
-  if (length > MAX_JOB_BODY_BYTES) return fail(c, "payload_too_large", "CSV が大きすぎます");
+  if (length > MAX_JOB_BODY_BYTES) return fail("payload_too_large", "The CSV is too large");
   const encoding = c.req.query("encoding") ?? "utf-8";
   if (!["utf-8", "shift_jis"].includes(encoding)) {
-    return fail(c, "invalid_request", "encoding は utf-8 か shift_jis にしてください");
+    return fail("invalid_request", "encoding must be utf-8 or shift_jis");
   }
   const body = c.req.raw.body;
-  if (!body) return fail(c, "invalid_request", "本文に CSV を渡してください");
+  if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
   const job = await createJob(c.env, body, {
@@ -297,23 +241,23 @@ app.post("/v1/jobs", async (c) => {
     limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
     version: await loadVersion(assetFiles(c.env.ASSETS)),
   });
-  if ("error" in job) return fail(c, JOB_ERROR_CODE[job.status], job.error);
+  if ("error" in job) return fail(JOB_ERROR_CODE[job.status], job.error);
   return c.json(await jobStatus(c.env, job), 202);
 });
 
 app.get("/v1/jobs/:id", async (c) => {
   const id = c.req.param("id");
   const job = isJobId(id) ? await loadJob(c.env, id) : null;
-  if (!job) return fail(c, "not_found", "ジョブが見つかりません");
+  if (!job) return fail("not_found", "No such job");
   return c.json(await jobStatus(c.env, job));
 });
 
 app.get("/v1/jobs/:id/result", async (c) => {
   const id = c.req.param("id");
   const job = isJobId(id) ? await loadJob(c.env, id) : null;
-  if (!job) return fail(c, "not_found", "ジョブが見つかりません");
+  if (!job) return fail("not_found", "No such job");
   if ((await jobStatus(c.env, job)).status !== "done") {
-    return fail(c, "job_running", "照合が終わっていません");
+    return errorResponse(new ApiError("job_running", "The job has not finished", 409));
   }
   return c.body(resultStream(c.env, job), 200, {
     "content-type": "text/csv; charset=utf-8",
@@ -343,12 +287,12 @@ const openWithLog = async (c: Context<AppEnv>) => {
 app.get("/v1/reverse", async (c) => {
   const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
   if (!isCorporateNumber(corporateNumber)) {
-    return fail(c, "invalid_request", "corporate_number に 13 桁の法人番号を渡してください");
+    return fail("invalid_request", "corporate_number must be a 13-digit corporate number");
   }
   const { lookup, headers } = await openWithLog(c);
   const company = await lookup.company(corporateNumber);
   headers();
-  if (!company) return fail(c, "not_found", "法人番号が見つかりません");
+  if (!company) return fail("not_found", "No company has this corporate number");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
   return c.json({ ...company, source: sourceOf(lookup.version, attribution) });
 });
@@ -358,13 +302,13 @@ app.get("/v1/reverse", async (c) => {
 app.get("/v1/securities/:code{.+}", async (c) => {
   const asked = (c.req.query("country") ?? "JP").toUpperCase();
   const country = COUNTRIES.find((k) => k === asked);
-  if (!country) return fail(c, "invalid_request", "country は JP か US にしてください");
+  if (!country) return fail("invalid_request", "country must be JP or US");
   const code = normalizeCode(country, c.req.param("code"));
-  if (!code) return fail(c, "invalid_request", "証券コードかティッカーの形が正しくありません");
+  if (!code) return fail("invalid_request", "The securities code or ticker is malformed");
   const { lookup, headers } = await openWithLog(c);
   const companies = await lookup.securities(country, code);
   headers();
-  if (companies.length === 0) return fail(c, "not_found", "証券コードが見つかりません");
+  if (companies.length === 0) return fail("not_found", "No company has this code");
   const attribution = country === "US" ? [SEC_ATTRIBUTION] : [EDINET_ATTRIBUTION];
   return c.json({ code, country, companies, source: sourceOf(lookup.version, attribution) });
 });
@@ -376,7 +320,16 @@ app.get("/", (c) => c.redirect("/docs", 302));
 
 export { app };
 
+// DuckDB の read_json は GET の前に HEAD を送る。HEAD は照合せずに答え、索引を 2 回読まず、回数にも数えない
+const HEAD_PATHS = new Set(["/v1/forward", "/v1/forward/batch", "/v1/autocomplete"]);
+const answerHead = (request: Request) =>
+  request.method === "HEAD" && HEAD_PATHS.has(new URL(request.url).pathname)
+    ? new Response(null, {
+        headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+      })
+    : null;
+
 export default {
-  fetch: app.fetch,
+  fetch: (request, env, ctx) => answerHead(request) ?? app.fetch(request, env, ctx),
   queue: (batch: MessageBatch<JobMessage>, env: Env) => consumeJobs(batch, env),
 } satisfies ExportedHandler<Env, JobMessage>;

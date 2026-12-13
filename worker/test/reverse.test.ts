@@ -29,7 +29,7 @@ describe("/v1/reverse", () => {
       prefecture: "東京都",
       city: "千代田区",
       street_number: "1-1",
-      lg_code: "131016",
+      local_government_code: "131016",
       assignment_date: "2015-10-05",
       close_date: null,
       close_cause: null,
@@ -40,14 +40,14 @@ describe("/v1/reverse", () => {
           prefecture: "東京都",
           city: "千代田区",
           street_number: "1-1",
-          lg_code: "131016",
+          local_government_code: "131016",
           until: "2020-04-01",
         },
         {
           prefecture: "東京都",
           city: "中央区",
           street_number: "2-2",
-          lg_code: "131024",
+          local_government_code: "131024",
           until: "2022-04-01",
         },
       ],
@@ -62,7 +62,7 @@ describe("/v1/reverse", () => {
       source: {
         dataset: "queria/company_resolver",
         version: expect.any(String),
-        attribution: [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION],
+        attribution: `${HOUJIN_ATTRIBUTION} / ${INVOICE_ATTRIBUTION}`,
       },
     });
   });

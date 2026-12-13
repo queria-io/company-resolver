@@ -73,7 +73,7 @@ export type Candidate = {
   former_name?: string;
   prefecture: string | null;
   city: string | null;
-  lg_code: string;
+  local_government_code: string;
   evidence: Evidence;
 };
 
@@ -321,7 +321,7 @@ const answerOf = (
       ...(p.former ? { former_name: p.former } : {}),
       prefecture: cityOf.get(p.local_government_code)?.prefecture ?? null,
       city: cityOf.get(p.local_government_code)?.city_and_county ?? null,
-      lg_code: p.local_government_code,
+      local_government_code: p.local_government_code,
       evidence: {
         name:
           label ??

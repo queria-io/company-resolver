@@ -37,7 +37,7 @@ describe("/v1/autocomplete", () => {
       street_number: "1-1",
       prefecture: "東京都",
       city: "千代田区",
-      lg_code: "131016",
+      local_government_code: "131016",
       evidence: { name: "prefix" },
     });
   });

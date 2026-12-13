@@ -71,7 +71,7 @@ export const levenshtein = (a: string, b: string): number => {
 export const shardOf = (s: string, n: number): number =>
   Array.from(s).reduce((h, c) => (h * 131 + (c.codePointAt(0) ?? 0)) % n, 0);
 
-/** 市区町村の区分。lg_code を数として n で割った余り (macros/normalize.sql の city_bucket) */
+/** 市区町村の区分。local_government_code を数として n で割った余り (macros/normalize.sql の city_bucket) */
 export const cityBucket = (lgCode: string, n: number): number => (Number(lgCode) || 0) % n;
 
 /** 町字の終わり: 最初の数字か、漢数字の丁目 */

@@ -35,7 +35,7 @@ export type Suggestion = {
   city: string | null;
   /** 正引きで埋めた候補は null */
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   /** 旧商号と照合した候補の、その旧商号 (正引きで埋めた候補だけ) */
   former_name?: string;
   /**
@@ -135,7 +135,7 @@ export const autocomplete = async (
       prefecture: city?.prefecture ?? null,
       city: city?.city_and_county ?? null,
       street_number: r.street_number ?? null,
-      lg_code: r.local_government_code ?? null,
+      local_government_code: r.local_government_code ?? null,
       evidence: r.kind === "name" ? { name: match } : { furigana: match },
     };
   });
@@ -151,7 +151,7 @@ export const autocomplete = async (
       prefecture: c.prefecture,
       city: c.city,
       street_number: null,
-      lg_code: c.lg_code,
+      local_government_code: c.local_government_code,
       ...(c.former_name ? { former_name: c.former_name } : {}),
       evidence: { name: c.evidence.name },
     }));

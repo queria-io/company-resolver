@@ -1,9 +1,9 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { assetFiles, rowReader } from "../src/assets";
 import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
-import { app } from "../src/index";
+import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
 const forward = async (query: Record<string, string>): Promise<Answer> => {
@@ -410,18 +410,18 @@ describe("/v1/forward/batch", () => {
   });
 
   it("HEAD では照合しない", async () => {
-    const res = await app.request(
+    const head = (path: string) =>
+      worker.fetch(
+        new Request(`https://company-resolver.queria.io${path}`, { method: "HEAD" }),
+        env,
+        createExecutionContext(),
+      );
+    const batch = await head(
       `/v1/forward/batch?${new URLSearchParams({ name: "株式会社クエリア" })}`,
-      { method: "HEAD" },
-      env,
     );
-    expect(res.status).toBe(200);
-    expect(res.headers.get("X-Asset-Reads")).toBeNull();
-    const single = await app.request(
-      `/v1/forward?${new URLSearchParams({ name: "株式会社クエリア" })}`,
-      { method: "HEAD" },
-      env,
-    );
+    expect(batch.status).toBe(200);
+    expect(batch.headers.get("X-Asset-Reads")).toBeNull();
+    const single = await head(`/v1/forward?${new URLSearchParams({ name: "株式会社クエリア" })}`);
     expect(single.headers.get("X-Asset-Reads")).toBeNull();
   });
 

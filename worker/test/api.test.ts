@@ -8,10 +8,10 @@ import { openapi } from "../src/openapi";
 describe("API の共通の決めごと", () => {
   it("正引き・batch・候補の検索の応答に出典を付ける", async () => {
     const cases = [
-      ["/v1/forward?name=株式会社クエリア", [HOUJIN_ATTRIBUTION]],
-      ["/v1/forward/batch?name=株式会社クエリア", [HOUJIN_ATTRIBUTION]],
+      ["/v1/forward?name=株式会社クエリア", HOUJIN_ATTRIBUTION],
+      ["/v1/forward/batch?name=株式会社クエリア", HOUJIN_ATTRIBUTION],
       // 候補の並び順に EDINET の提出者を使う
-      ["/v1/autocomplete?name=クエリア", [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]],
+      ["/v1/autocomplete?name=クエリア", `${HOUJIN_ATTRIBUTION} / ${EDINET_ATTRIBUTION}`],
     ] as const;
     for (const [url, attribution] of cases) {
       const body = (await (await app.request(url, {}, env)).json()) as { source: unknown };
@@ -27,7 +27,7 @@ describe("API の共通の決めごと", () => {
     const bad = await app.request("/v1/forward", {}, env);
     expect(bad.status).toBe(400);
     expect(await bad.json()).toEqual({
-      error: { code: "invalid_request", message: "name は必須です" },
+      error: { code: "invalid_request", message: "name is required" },
     });
     const missing = await app.request("/v1/unknown", {}, env);
     expect(missing.status).toBe(404);

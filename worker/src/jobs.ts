@@ -66,7 +66,7 @@ const RESULT_COLUMNS = [
   "prefecture",
   "city",
   "street_number",
-  "lg_code",
+  "local_government_code",
   "name_evidence",
   "invoice_registration_number",
   "invoice_status",
@@ -104,14 +104,14 @@ async function* decode(body: ReadableStream<Uint8Array>, encoding: string): Asyn
     try {
       return bytes ? decoder.decode(bytes, { stream: true }) : decoder.decode();
     } catch {
-      throw new CsvError(`CSV を ${encoding} として読めません。encoding を確認してください`);
+      throw new CsvError(`Cannot read the CSV as ${encoding}. Check encoding`);
     }
   };
   let total = 0;
   for await (const bytes of body) {
     total += bytes.byteLength;
     if (total > MAX_BODY_BYTES) {
-      throw new BodyTooLargeError(`CSV は ${MAX_BODY_BYTES / 1024 / 1024} MB までです`);
+      throw new BodyTooLargeError(`The CSV must be at most ${MAX_BODY_BYTES / 1024 / 1024} MB`);
     }
     yield decodeOrThrow(bytes);
   }
@@ -164,14 +164,14 @@ const readJob = async (
   const id = crypto.randomUUID();
   const rows = parseCsv(decode(body, encoding));
   const first = await rows.next();
-  if (first.done) return invalid("CSV が空です");
+  if (first.done) return invalid("The CSV is empty");
   const header = first.value;
-  if (!header.includes(nameColumn)) return invalid(`見出しに ${nameColumn} の列がありません`);
+  if (!header.includes(nameColumn)) return invalid(`The header has no ${nameColumn} column`);
   if (addressColumn !== undefined && !header.includes(addressColumn)) {
-    return invalid(`見出しに ${addressColumn} の列がありません`);
+    return invalid(`The header has no ${addressColumn} column`);
   }
   if (limit && !(await limit())) {
-    return { error: "ジョブを作る回数が多すぎます。少し待ってから呼んでください", status: 429 };
+    return { error: "Too many jobs. Wait a little and call again", status: 429 };
   }
   const address = addressColumn ?? (header.includes("address") ? "address" : null);
   let count = 0;
@@ -180,7 +180,7 @@ const readJob = async (
   const segmentRows: number[] = [];
   const flush = async () => {
     if (segmentRows.length >= MAX_SEGMENTS) {
-      throw new BodyTooLargeError(`CSV が大きすぎます (セグメントは ${MAX_SEGMENTS} 個まで)`);
+      throw new BodyTooLargeError(`The CSV is too large (at most ${MAX_SEGMENTS} segments)`);
     }
     await env.JOBS.put(inputKey(id, segmentRows.length), JSON.stringify(segment));
     segmentRows.push(segment.length);
@@ -191,7 +191,7 @@ const readJob = async (
     // 空の行 (末尾の改行など) は数えない。列が 1 つの CSV では空の行も企業名が空の行として残す (結果の行を入力とそろえる)
     if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
-    if (count > MAX_ROWS) return invalid(`1 回のジョブは ${MAX_ROWS} 行までです`);
+    if (count > MAX_ROWS) return invalid(`A job takes at most ${MAX_ROWS} rows`);
     const size = JSON.stringify(row).length + 1;
     if (segment.length > 0 && bytes + size > SEGMENT_BYTES) await flush();
     segment.push(row);
@@ -199,7 +199,7 @@ const readJob = async (
     if (segment.length === SEGMENT_ROWS) await flush();
   }
   if (segment.length > 0) await flush();
-  if (count === 0) return invalid("照合する行がありません");
+  if (count === 0) return invalid("The CSV has no rows to match");
   const job: Job = {
     id,
     created_at: new Date().toISOString(),
@@ -299,7 +299,7 @@ const resultValues = (
     top?.prefecture ?? null,
     top?.city ?? null,
     company?.street_number ?? null,
-    top?.lg_code ?? null,
+    top?.local_government_code ?? null,
     top?.evidence.name ?? null,
     company?.invoice?.registration_number ?? null,
     company?.invoice?.status ?? null,

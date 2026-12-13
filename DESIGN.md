@@ -17,7 +17,7 @@ API は正引き（`/v1/forward`、企業名などから法人番号の候補を
 | `phone` | 03-1234-5678 |
 | `url` | https://example.co.jp/ |
 
-出力は `status` と、上位 `limit` 件（既定 5）の候補。
+出力は `status` と、上位 `limit` 件（既定 10、最大 20）の候補。
 
 - `status`: `matched`（1 件に照合できた）・`ambiguous`（同じ条件の候補が複数ある）・`candidates`（一致はないが近い候補がある）・`not_found`
 - 各候補: 法人番号、現在の商号、旧商号と照合したときはその旧商号（`former_name`）、本店所在地、地域コード、状態（存続・閉鎖とその日付）、`evidence`
@@ -84,7 +84,7 @@ API は正引き（`/v1/forward`、企業名などから法人番号の候補を
 ### 3. データモデル
 
 - 法人はすべて法人番号で結合する。出典が増えても新しい結合キーは作らない
-- 住所の比較は、市区町村は lg_code、町字は町字の文字列から作った番号（`names.company_names` の `town`、0〜65520）で行う。番号は索引の行に持たせ、1 件の照合でジオコーダーを呼ばない。番号の作り方は `models/names/mart/company_names.py` の `town_of` と `worker/src/normalize.ts` の `townOf` で同じにする
+- 住所の比較は、市区町村は local_government_code、町字は町字の文字列から作った番号（`names.company_names` の `town`、0〜65520）で行う。番号は索引の行に持たせ、1 件の照合でジオコーダーを呼ばない。番号の作り方は `models/names/mart/company_names.py` の `town_of` と `worker/src/normalize.ts` の `townOf` で同じにする
 - 行ごとに出典を記録する
 
 ### 4. 説明可能性

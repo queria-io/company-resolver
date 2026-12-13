@@ -10,7 +10,7 @@ export type FormerAddress = {
   prefecture: string | null;
   city: string | null;
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   until: string | null;
 };
 /** 表の旧所在地の行の列 (応答の FormerAddress に写す) */
@@ -54,7 +54,7 @@ export type Company = {
   prefecture: string | null;
   city: string | null;
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   /** 法人番号の指定年月日 (YYYY-MM-DD) */
   assignment_date: string | null;
   close_date: string | null;
@@ -133,7 +133,7 @@ const toCompany = ({
   prefecture,
   city: city_and_county,
   street_number: rest.street_number,
-  lg_code: rest.local_government_code,
+  local_government_code: rest.local_government_code,
   assignment_date: toDate(assignment_date),
   close_date: toDate(close_date),
   close_cause: rest.close_cause,
@@ -143,7 +143,7 @@ const toCompany = ({
     prefecture: f.prefecture,
     city: f.city_and_county,
     street_number: f.street_number,
-    lg_code: f.local_government_code,
+    local_government_code: f.local_government_code,
     until: toDate(f.until),
   })),
   // 登録の無い法人の struct は hyparquet が undefined で返す
