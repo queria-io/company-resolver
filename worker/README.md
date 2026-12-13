@@ -43,7 +43,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに c
 
 結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
 
-`/v1/*` は API キーを照合してから処理する（`src/keys.ts`）。キーは `key` のクエリか `Authorization: Bearer` で受け、照合と回数の上限は queria.io の照合の Worker（`queria-api-keys`）を service binding（`KEYS`）で呼んで決める。無料のキーは 1 分 300 回・1 日 5 万回、Pro のキーは 1 分 3,000 回、キーなしの試用は IP ごとに 1 分 10 回・1 日 100 回。無効なキーは 401、止めたキーと登録していない Origin は 403、上限を超えると 429 で、どれも索引を読む前に返す。`POST /v1/jobs` は Pro のキーだけが使え、ほかのキーは 403（`pro_required`）。`KEYS` が無いとき（セルフホスト・`pnpm dev`）は照合せず、`POST /v1/jobs` も通す。試験はすべての呼び出しを Pro のキーとして通す（`vitest.config.ts`）。`BATCH_LIMITER` と `JOB_LIMITER` は上の上限とは別に IP ごとに数える（`wrangler.jsonc` の `ratelimits`）。
+`/v1/*` は API キーを照合してから処理する（`src/keys.ts`）。キーは `key` のクエリか `Authorization: Bearer` で受け、照合と回数の上限は queria.io の照合の Worker（`queria-api-keys`）を service binding（`KEYS`）で呼んで決める。無料のキーは 1 分 300 回・1 日 5 万回、Pro のキーは 1 分 3,000 回、キーなしの試用は IP ごとに 1 分 10 回・1 日 100 回。無効なキーは 401、止めたキーと登録していない Origin は 403、上限を超えると 429 で、どれも索引を読む前に返す。`POST /v1/jobs` は Pro のキーだけが使え、ほかのキーは 403（`pro_required`）。`KEYS` が無いとき（セルフホスト・`pnpm dev`）は照合せず、`POST /v1/jobs` も通す。試験はすべての呼び出しを Pro のキーとして通す（`vitest.config.ts`）。`BATCH_LIMITER` と `JOB_LIMITER` は上の上限とは別に IP ごとに数える（`cloudflare.config.ts` の `BATCH_LIMITER`・`JOB_LIMITER`）。
 
 どの応答も、本文の `source` に出典を付ける（`dataset`・`version`・`attribution`）。`version` は結果に使った索引のバージョン（データセットのバージョンの ID）、`attribution` は出典と加工した旨の表示で、結果を公開するときは一緒に表示する。ジョブの結果の CSV では、ヘッダーの `X-Data-Version` と `X-Attribution`（URL エンコードしてカンマ区切り）に出す。
 
@@ -81,7 +81,7 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 ### 逆引き（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.companies` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`・`src/lookup.ts`）。ジョブも結果の郵便番号・丁目番地等・インボイスの列のために、候補の 1 位の法人を同じ方法で引く。読み先は `wrangler.jsonc` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の `refs/heads/main` が指すバージョンの `tables.json` から、`reverse.companies` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`・`src/lookup.ts`）。ジョブも結果の郵便番号・丁目番地等・インボイスの列のために、候補の 1 位の法人を同じ方法で引く。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 
@@ -97,7 +97,7 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 ## デプロイ
 
-Cloudflare の Workers Builds が、ビルドのコマンド `pnpm build:data` で正引きの索引を置いてから、`production` ブランチへの push を `npx wrangler deploy` で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（ビルドもこの中で走る）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/`。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
+Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。正引きの索引を置く `pnpm build` は deploy のスクリプトの中で走る。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
 
 stg は誰でも呼べるが、キーなしの試用はなく、stg の Queria で発行した API キーが要る。キーは stg の Queria で照合する。索引は本番と同じ data.queria.io のデータセットから作る。`/v1/jobs` のバケットとキューは stg 専用（`queria-company-resolver-jobs-stg`・`company-resolver-jobs-stg`・`company-resolver-jobs-dlq-stg`）。
 
@@ -105,15 +105,19 @@ stg は誰でも呼べるが、キーなしの試用はなく、stg の Queria �
 
 `/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。入力と結果は R2 のライフサイクルの規則で 7 日後に消す（`src/jobs.ts` の `RETENTION_DAYS` と同じ日数）。
 
+`cf r2 buckets lifecycle replace` はバケットの規則をすべて置き換えるので、バケットを作ったときに入る規則（途中で止まったマルチパートのアップロードを 7 日で中断する）も `RULES` に含める。
+
 ```bash
-npx wrangler r2 bucket create queria-company-resolver-jobs
-npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs expire-jobs jobs/ --expire-days 7
-npx wrangler queues create company-resolver-jobs
-npx wrangler queues create company-resolver-jobs-dlq
+RULES='[{"id":"Default Multipart Abort Rule","enabled":true,"conditions":{},"abortMultipartUploadsTransition":{"condition":{"type":"Age","maxAge":604800}}},{"id":"expire-jobs","enabled":true,"conditions":{"prefix":"jobs/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":604800}}}]'
+
+pnpm exec cf r2 buckets create --name queria-company-resolver-jobs
+pnpm exec cf queues create --queue-name company-resolver-jobs
+pnpm exec cf queues create --queue-name company-resolver-jobs-dlq
+pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs --rules "$RULES"
 
 # stg
-npx wrangler r2 bucket create queria-company-resolver-jobs-stg
-npx wrangler r2 bucket lifecycle add queria-company-resolver-jobs-stg expire-jobs jobs/ --expire-days 7
-npx wrangler queues create company-resolver-jobs-stg
-npx wrangler queues create company-resolver-jobs-dlq-stg
+pnpm exec cf r2 buckets create --name queria-company-resolver-jobs-stg
+pnpm exec cf queues create --queue-name company-resolver-jobs-stg
+pnpm exec cf queues create --queue-name company-resolver-jobs-dlq-stg
+pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs-stg --rules "$RULES"
 ```

@@ -42,11 +42,11 @@
 ```bash
 cd worker
 pnpm install
-npx wrangler login
-npx wrangler r2 bucket create company-resolver-data
-npx wrangler r2 bucket create company-resolver-jobs
-npx wrangler queues create company-resolver-jobs
-npx wrangler queues create company-resolver-jobs-dlq
+pnpm exec cf auth login
+pnpm exec cf r2 buckets create --name company-resolver-data
+pnpm exec cf r2 buckets create --name company-resolver-jobs
+pnpm exec cf queues create --queue-name company-resolver-jobs
+pnpm exec cf queues create --queue-name company-resolver-jobs-dlq
 ```
 
 R2 の [API トークン](https://developers.cloudflare.com/r2/api/tokens/)（S3 互換）を作り、環境変数に入れます。
@@ -65,9 +65,9 @@ pnpm build:data   # 正引きの索引を public/data/ に置く（約 1.3 GB、
 pnpm self-host
 ```
 
-`https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/wrangler.self-host.jsonc`](worker/wrangler.self-host.jsonc) にあります。`company-resolver-jobs` のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
+`https://company-resolver.<アカウントのサブドメイン>.workers.dev` で API が動きます。設定は [`worker/cloudflare.config.ts`](worker/cloudflare.config.ts) の `self-host` にあります。`company-resolver-jobs` のバケットとキューは、大きな CSV の照合（`/v1/jobs`）が使います。
 
-- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、`https://data.queria.io/datasets/queria/company_resolver/` の今のバージョンを `s3://company-resolver-data/datasets/queria/company_resolver/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`wrangler.self-host.jsonc` の `bucket_name` も合わせます
+- `pnpm mirror` は [`fdl mirror`](https://fdl.queria.io/reference/cli#fdl-mirror) で、`https://data.queria.io/datasets/queria/company_resolver/` の今のバージョンを `s3://company-resolver-data/datasets/queria/company_resolver/` にコピーします。data.queria.io への要求は 1 分に 200 回までに間引くので、トークンなしの上限（IP アドレスごとに 1 分 300 回）の中でコピーできます。バケット名を変えるときは `R2_BUCKET` に入れ、`worker/cloudflare.config.ts` の `self-host` の R2 バケット名も合わせます
 - `pnpm build:data` も data.queria.io を読みます。読むのはビルドのときだけで、API の呼び出しでは読みません。`pnpm mirror` と同じバージョンの索引を使うので、続けて実行します
 - Queria のデータは毎日更新されます。最新のデータにするのは必要なときだけで構いません。そのときは `pnpm mirror`、`pnpm build:data`、`pnpm self-host` をもう一度実行します。コピー済みのファイルは飛ばすので、`pnpm mirror` は新しいファイルだけをコピーします。`pnpm mirror --prune` で、今のバージョンが使わない古いファイルをバケットから消せます
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません

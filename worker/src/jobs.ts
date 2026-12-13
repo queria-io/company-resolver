@@ -31,7 +31,7 @@ export const MAX_SEGMENTS = MAX_ROWS / SEGMENT_ROWS + Math.ceil(MAX_BODY_BYTES /
 export const CHUNK_ROWS = 20;
 /** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す (worker/README.md のデプロイ) */
 export const RETENTION_DAYS = 7;
-/** dead letter のキューの名前 (wrangler.jsonc) */
+/** dead letter のキューの名前 (cloudflare.config.ts) */
 export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 /** name の文字数の上限 (/v1/forward と同じ) */
 const MAX_NAME_LENGTH = 200;
@@ -457,7 +457,7 @@ export const failMessage = async (
 
 /**
  * キューの consumer。セグメントはチャンクに展開し、チャンクは正引きする。失敗したメッセージはやり直し、
- * 試行回数 (wrangler.jsonc の max_retries) を使い切ると dead letter のキューに移る。
+ * 試行回数 (cloudflare.config.ts の maxRetries) を使い切ると dead letter のキューに移る。
  * dead letter のキューの consumer は、その行を error にする
  */
 export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv): Promise<void> => {
@@ -472,7 +472,7 @@ export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv):
       message.ack();
     } catch (e) {
       console.error(e);
-      // dead letter のキューの処理は、R2 の一時的な失敗が収まるまで間を空けてやり直す (wrangler.jsonc の max_retries)
+      // dead letter のキューの処理は、R2 の一時的な失敗が収まるまで間を空けてやり直す (cloudflare.config.ts の maxRetries)
       message.retry(batch.queue === DEAD_LETTER_QUEUE ? { delaySeconds: 60 } : undefined);
     }
   }

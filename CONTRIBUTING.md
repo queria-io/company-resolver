@@ -22,7 +22,7 @@ pnpm dev
 curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動車株式会社"
 ```
 
-手元の設定は `worker/wrangler.dev.jsonc` です。数 GB の写しを作らずに済むよう、逆引きの索引は `https://data.queria.io/datasets/queria/company_resolver/` から HTTP の Range で読みます。試した法人に要る範囲だけを読むので、data.queria.io の上限（IP アドレスごとに 1 分 300 回のファイルの読み）にはふつう当たりません。大きな CSV の照合（`/v1/jobs`）の R2 とキュー（dead letter のキューを含む）、IP ごとの回数の上限は、`wrangler dev` が手元に作ります。
+手元の設定は `worker/cloudflare.config.ts` の `development` です。数 GB の写しを作らずに済むよう、逆引きの索引は `https://data.queria.io/datasets/queria/company_resolver/` から HTTP の Range で読みます。試した法人に要る範囲だけを読むので、data.queria.io の上限（IP アドレスごとに 1 分 300 回のファイルの読み）にはふつう当たりません。大きな CSV の照合（`/v1/jobs`）の R2 とキュー（dead letter のキューを含む）、IP ごとの回数の上限は、`cf dev` が手元に作ります。
 
 ## データセット（直下）
 
