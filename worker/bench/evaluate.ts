@@ -64,7 +64,7 @@ export const evaluate = async (
     r.ms.push(performance.now() - t0);
     r.reads.push(log.reads);
     r.kb.push(log.bytes / 1024);
-    const rank = answer.candidates.findIndex((c) => c.corporate_number === q.truth);
+    const rank = answer.candidates.findIndex((c) => c.legal_entity_number === q.truth);
     if (rank === 0) r.top1 += 1;
     if (rank >= 0) r.top5 += 1;
     if (answer.status === "matched") {

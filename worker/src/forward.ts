@@ -67,7 +67,7 @@ export type Evidence = {
 };
 
 export type Candidate = {
-  corporate_number: string;
+  legal_entity_number: string;
   name: string;
   /** 旧商号と照合したときの、その旧商号 (evidence.name の比較の相手) */
   former_name?: string;
@@ -316,7 +316,7 @@ const answerOf = (
     status,
     same_name_count: sameCount,
     candidates: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
-      corporate_number: p.legal_entity_number,
+      legal_entity_number: p.legal_entity_number,
       name: p.name,
       ...(p.former ? { former_name: p.former } : {}),
       prefecture: cityOf.get(p.local_government_code)?.prefecture ?? null,

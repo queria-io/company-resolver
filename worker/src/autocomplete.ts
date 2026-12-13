@@ -27,7 +27,7 @@ type Row = {
 };
 
 export type Suggestion = {
-  corporate_number: string;
+  legal_entity_number: string;
   name: string;
   /** 正引きで埋めた候補は null */
   furigana: string | null;
@@ -129,7 +129,7 @@ export const autocomplete = async (
     const city = r.local_government_code ? cityOf.get(r.local_government_code) : undefined;
     const match = r.key === key ? "exact" : "prefix";
     return {
-      corporate_number: r.legal_entity_number,
+      legal_entity_number: r.legal_entity_number,
       name: r.name,
       furigana: r.furigana ?? null,
       prefecture: city?.prefecture ?? null,
@@ -140,12 +140,12 @@ export const autocomplete = async (
     };
   });
   if (prefixed.length >= limit) return prefixed;
-  const seen = new Set(prefixed.map((s) => s.corporate_number));
+  const seen = new Set(prefixed.map((s) => s.legal_entity_number));
   const { candidates } = await forward(read, cities, { name, limit });
   const filled = candidates
-    .filter((c) => !seen.has(c.corporate_number))
+    .filter((c) => !seen.has(c.legal_entity_number))
     .map((c): Suggestion => ({
-      corporate_number: c.corporate_number,
+      legal_entity_number: c.legal_entity_number,
       name: c.name,
       furigana: null,
       prefecture: c.prefecture,

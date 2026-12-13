@@ -22,7 +22,7 @@ POST /v1/forward/batch
 `invoice` は登録番号（`registration_number`）、状態（`status`: `registered` 登録中・`scheduled` 登録の日が未到来・`expired` 失効・`revoked` 取消）、登録年月日・失効年月日・取消年月日と、状態の時点（`as_of`、国税庁の全件データの作成日）。登録したことのない法人は `null`。
 
 ```
-GET /v1/reverse?corporate_number=1180301018771
+GET /v1/reverse?legal_entity_number=1180301018771
 ```
 
 ヘッダーの `X-R2-Reads`・`X-R2-Bytes` は、その問い合わせで R2 から読んだ回数とバイト数。
@@ -38,7 +38,7 @@ GET /v1/autocomplete?name=クエリア&limit=10
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
 GET  /v1/jobs/{id}          # status（running / done）・rows・processed_rows・expires_at
-GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに corporate_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
+GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
 ```
 
 結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。

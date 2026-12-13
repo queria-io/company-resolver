@@ -12,15 +12,19 @@ beforeAll(async () => {
   );
 });
 
-const reverse = (corporateNumber: string) =>
-  app.request(`/v1/reverse?${new URLSearchParams({ corporate_number: corporateNumber })}`, {}, env);
+const reverse = (legalEntityNumber: string) =>
+  app.request(
+    `/v1/reverse?${new URLSearchParams({ legal_entity_number: legalEntityNumber })}`,
+    {},
+    env,
+  );
 
 describe("/v1/reverse", () => {
   it("法人番号から法人と、旧商号・旧所在地を返す", async () => {
     const res = await reverse("1000000000001");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      corporate_number: "1000000000001",
+      legal_entity_number: "1000000000001",
       status: "active",
       name: "株式会社クエリア",
       furigana: null,
@@ -33,7 +37,7 @@ describe("/v1/reverse", () => {
       assignment_date: "2015-10-05",
       close_date: null,
       close_cause: null,
-      successor_corporate_number: null,
+      successor_legal_entity_number: null,
       former_names: [],
       former_addresses: [
         {
@@ -73,7 +77,7 @@ describe("/v1/reverse", () => {
       status: "closed",
       close_date: "2023-01-01",
       close_cause: "11",
-      successor_corporate_number: "1000000000001",
+      successor_legal_entity_number: "1000000000001",
       former_names: [{ name: "クエリア工業株式会社", until: "2023-01-01" }],
     });
   });

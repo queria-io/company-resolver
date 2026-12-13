@@ -48,7 +48,7 @@ const storeAt = (env: DataEnv): StoreAt => {
 export type Lookup = {
   /** 引いた索引のバージョン */
   version: string;
-  company: (corporateNumber: string) => Promise<Company | null>;
+  company: (legalEntityNumber: string) => Promise<Company | null>;
   securities: (country: Country, code: string) => Promise<Security[]>;
 };
 
@@ -62,7 +62,7 @@ export const openLookup = async (
   const cache = footers(env.DATA_SOURCE, index.version);
   return {
     version: index.version,
-    company: (corporateNumber) => reverse(index, corporateNumber, { cache, onRead }),
+    company: (legalEntityNumber) => reverse(index, legalEntityNumber, { cache, onRead }),
     securities: (country, code) => securities(index, country, code, { cache, onRead }),
   };
 };

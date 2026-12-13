@@ -106,7 +106,7 @@ const schemas = {
   Candidate: {
     type: "object",
     required: [
-      "corporate_number",
+      "legal_entity_number",
       "name",
       "prefecture",
       "city",
@@ -114,7 +114,7 @@ const schemas = {
       "evidence",
     ],
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       name: str("今の商号"),
       former_name: str("旧商号と照合した候補の、その旧商号"),
       prefecture: nstr(),
@@ -142,7 +142,7 @@ const schemas = {
   Suggestion: {
     type: "object",
     required: [
-      "corporate_number",
+      "legal_entity_number",
       "name",
       "furigana",
       "prefecture",
@@ -152,7 +152,7 @@ const schemas = {
       "evidence",
     ],
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       name: str("今の商号"),
       furigana: nstr("フリガナ。正引きで埋めた候補は null"),
       prefecture: nstr(),
@@ -193,7 +193,7 @@ const schemas = {
   Company: {
     type: "object",
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       status: { type: "string", enum: ["active", "closed"] },
       name: str("商号"),
       furigana: nstr(),
@@ -206,7 +206,7 @@ const schemas = {
       assignment_date: nstr("法人番号の指定年月日"),
       close_date: nstr(),
       close_cause: nstr("閉鎖の事由のコード"),
-      successor_corporate_number: nstr("合併で解散した法人の承継先の法人番号"),
+      successor_legal_entity_number: nstr("合併で解散した法人の承継先の法人番号"),
       former_names: {
         type: "array",
         items: {
@@ -379,7 +379,7 @@ export const openapi = {
       get: {
         summary: "法人番号から法人の今の状態を返す",
         parameters: [
-          query("corporate_number", { type: "string", pattern: "^\\d{13}$" }, "法人番号", true),
+          query("legal_entity_number", { type: "string", pattern: "^\\d{13}$" }, "法人番号", true),
         ],
         responses: {
           200: json(ref("Company"), "法人"),
@@ -480,7 +480,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに corporate_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
+          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {

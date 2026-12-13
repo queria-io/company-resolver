@@ -76,7 +76,7 @@ describe("/v1/jobs", () => {
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text.split("\r\n")).toEqual([
-      "﻿id,name,address,corporate_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status",
+      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status",
       // 郵便番号・丁目番地等・インボイスは候補の 1 位を逆引きした値
       "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered",
       "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired",

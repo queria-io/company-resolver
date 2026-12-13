@@ -22,7 +22,7 @@ describe("/v1/forward", () => {
     });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000001",
+      legal_entity_number: "1000000000001",
       evidence: { name: "exact", legal_form: "exact", city: "exact" },
     });
   });
@@ -36,7 +36,7 @@ describe("/v1/forward", () => {
   it("同じ名前の市は都道府県で区別する", async () => {
     const answer = await forward({ name: "株式会社クエリア", address: "広島県府中市府川町" });
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000003");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000003");
   });
 
   it("小書きの仮名と法人格の略記は正規化して一致させる", async () => {
@@ -55,7 +55,7 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "株式会社キャリアバンク", address: "大阪府大阪市北区" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000006",
+      legal_entity_number: "1000000000006",
       evidence: { name: "normalized", city: "mismatch" },
     });
   });
@@ -64,7 +64,7 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "株式会社クエア", address: "東京都千代田区" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000001",
+      legal_entity_number: "1000000000001",
       evidence: { name: "edit(1)", city: "exact" },
     });
   });
@@ -72,7 +72,7 @@ describe("/v1/forward", () => {
   it("入力が商号の先頭と一致すれば、そう示して候補に返す", async () => {
     const answer = await forward({ name: "キャリアバ", address: "東京都中央区" });
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000006",
+      legal_entity_number: "1000000000006",
       evidence: { name: "prefix", city: "exact" },
     });
   });
@@ -81,7 +81,7 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "株式会社旧テスト工業", address: "東京都中央区" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000007",
+      legal_entity_number: "1000000000007",
       name: "株式会社テスト工業",
       former_name: "株式会社旧テスト工業",
       evidence: { name: "former", legal_form: "exact", city: "exact" },
@@ -91,7 +91,7 @@ describe("/v1/forward", () => {
   it("旧商号の誤字は、旧商号との編集距離で候補に返す", async () => {
     const answer = await forward({ name: "株式会社旧テスト工", address: "東京都中央区" });
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000007",
+      legal_entity_number: "1000000000007",
       former_name: "株式会社旧テスト工業",
     });
   });
@@ -100,7 +100,9 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "茨城県交通サービス", address: "茨城県水戸市" });
     expect(answer.status).toBe("matched");
     expect(answer.same_name_count).toBe(1);
-    expect(answer.candidates.filter((c) => c.corporate_number === "1000000000016")).toHaveLength(1);
+    expect(answer.candidates.filter((c) => c.legal_entity_number === "1000000000016")).toHaveLength(
+      1,
+    );
     expect(answer.candidates[0]).not.toHaveProperty("former_name");
   });
 
@@ -114,7 +116,7 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "茨城県交通サービス有限会社", address: "茨城県水戸市" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000016",
+      legal_entity_number: "1000000000016",
       evidence: { name: "former", legal_form: "exact" },
     });
   });
@@ -165,8 +167,8 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区銀座2-4" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates.slice(0, 2)).toMatchObject([
-      { corporate_number: "1000000000018", evidence: { name: "prefix", town: "exact" } },
-      { corporate_number: "1000000000017", evidence: { name: "exact", town: "mismatch" } },
+      { legal_entity_number: "1000000000018", evidence: { name: "prefix", town: "exact" } },
+      { legal_entity_number: "1000000000017", evidence: { name: "exact", town: "mismatch" } },
     ]);
   });
 
@@ -174,7 +176,7 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000017",
+      legal_entity_number: "1000000000017",
       evidence: { name: "exact", city: "exact", town: "exact" },
     });
   });
@@ -183,7 +185,7 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区八重洲1-1" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000017",
+      legal_entity_number: "1000000000017",
       evidence: { town: "mismatch" },
     });
   });
@@ -204,19 +206,19 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   it("exact_first を外しても、近い商号の検索で同じ条件の法人が 1 件なら matched", async () => {
     const answer = await run("株式会社クエリア", "東京都千代田区紀尾井町1-3", ["exact_first"]);
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000001");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000001");
   });
 
   it("city_match を外しても、matched の法人を 1 位に並べる", async () => {
     const legal = await run("有限会社クエリア", "東京都千代田区", ["city_match"]);
     expect(legal.status).toBe("matched");
-    expect(legal.candidates[0].corporate_number).toBe("1000000000005");
+    expect(legal.candidates[0].legal_entity_number).toBe("1000000000005");
   });
 
   it("score を外せば、入力が商号の先頭と一致しても編集距離で示す", async () => {
     const answer = await run("キャリアバ", "東京都中央区", ["score"]);
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000006",
+      legal_entity_number: "1000000000006",
       evidence: { name: "edit(2)" },
     });
   });
@@ -228,7 +230,7 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
     const after = await run(name, address, []);
     expect(after).toMatchObject({ status: "candidates", same_name_count: 0 });
     expect(after.candidates[0]).toMatchObject({
-      corporate_number: "1000000000007",
+      legal_entity_number: "1000000000007",
       former_name: name,
       evidence: { name: "former", city: "mismatch" },
     });
@@ -239,7 +241,7 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   it("town_match を外せば、町字が違っても商号が同じ法人で matched", async () => {
     const answer = await run("株式会社サンプル", "東京都中央区銀座2-4", ["town_match"]);
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000017");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000017");
   });
 
   it("former_name を外せば、旧商号では照合しない", async () => {
@@ -254,7 +256,7 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     const answer = await forward({ name: "国土交通省関東地方整備局" });
     expect(answer.status).toBe("matched");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000101",
+      legal_entity_number: "1000000000101",
       evidence: { name: "parent" },
     });
   });
@@ -262,12 +264,12 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
   it("先頭が同じ地方公共団体の名前の会社ではなく、地方公共団体に照合する", async () => {
     const answer = await forward({ name: "茨城県土浦土木事務所", address: "茨城県土浦市" });
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000201");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000201");
   });
 
   it("都道府県名を付けた市区町村の部局も照合する", async () => {
     const answer = await forward({ name: "東京都千代田区役所" });
-    expect(answer.candidates[0].corporate_number).toBe("1000000000204");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000204");
   });
 
   it("同じ名前の地方公共団体は、住所の市区町村で絞る", async () => {
@@ -276,12 +278,12 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     expect(without.same_name_count).toBe(2);
     const withAddress = await forward({ name: "府中市役所", address: "広島県府中市府川町" });
     expect(withAddress.status).toBe("matched");
-    expect(withAddress.candidates[0].corporate_number).toBe("1000000000203");
+    expect(withAddress.candidates[0].legal_entity_number).toBe("1000000000203");
   });
 
   it("商号の末尾が入力と同じ法人があれば、先頭の機関に寄せない", async () => {
     const answer = await forward({ name: "茨城県立大学" });
-    expect(answer.candidates[0].corporate_number).toBe("1000000000012");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000012");
     expect(answer.candidates[0].evidence.name).not.toBe("parent");
   });
 
@@ -290,10 +292,10 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     expect(answer.status).toBe("candidates");
     expect(answer.same_name_count).toBe(0);
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000014",
+      legal_entity_number: "1000000000014",
       evidence: { name: "parent" },
     });
-    expect(answer.candidates.map((c) => c.corporate_number)).not.toContain("1000000000201");
+    expect(answer.candidates.map((c) => c.legal_entity_number)).not.toContain("1000000000201");
   });
 
   it("同じ商号の法人が多いありふれた商号は、先頭の持ち主にしない", async () => {
@@ -307,19 +309,19 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
   it("先頭が別の法人の商号と一致する法人 (子会社) は、その法人自身に照合する", async () => {
     const answer = await forward({ name: "茨城県交通サービス" });
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000016");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000016");
   });
 
   it("持ち主の商号で始まる別の法人の誤字と読めるなら、持ち主を先頭に並べない", async () => {
     const answer = await forward({ name: "茨城県交通サビース" });
-    expect(answer.candidates[0].corporate_number).toBe("1000000000016");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000016");
     expect(answer.candidates.map((c) => c.evidence.name)).not.toContain("parent");
   });
 
   it("入力が先頭の会社より長い商号の先頭と一致すれば、その会社の末尾が欠けた名前として先に並べる", async () => {
     const answer = await forward({ name: "茨城県交通サー", address: "茨城県水戸市" });
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000016",
+      legal_entity_number: "1000000000016",
       evidence: { name: "prefix" },
     });
   });
@@ -328,21 +330,21 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     const answer = await forward({ name: "茨城県交通サービス水戸支店" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000016",
+      legal_entity_number: "1000000000016",
       evidence: { name: "parent" },
     });
   });
 
   it("1 文字違いの商号の法人があれば、誤字として先頭の法人・機関に寄せない", async () => {
     const answer = await forward({ name: "府中市場運輪" });
-    expect(answer.candidates[0].corporate_number).toBe("1000000000015");
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000015");
   });
 
   it("機関そのものに部局の名前が付いた入力 (茨城県庁) も、親の機関に照合し、同じ法人を 2 回並べない", async () => {
     const answer = await forward({ name: "茨城県庁" });
     expect(answer.status).toBe("matched");
-    expect(answer.candidates[0].corporate_number).toBe("1000000000201");
-    const numbers = answer.candidates.map((c) => c.corporate_number);
+    expect(answer.candidates[0].legal_entity_number).toBe("1000000000201");
+    const numbers = answer.candidates.map((c) => c.legal_entity_number);
     expect(new Set(numbers).size).toBe(numbers.length);
   });
 
@@ -350,7 +352,7 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     const answer = await forward({ name: "茨城県土浦土木事務所", address: "大阪府大阪市北区" });
     expect(answer.status).toBe("candidates");
     expect(answer.candidates[0]).toMatchObject({
-      corporate_number: "1000000000201",
+      legal_entity_number: "1000000000201",
       evidence: { name: "parent", city: "mismatch" },
     });
   });

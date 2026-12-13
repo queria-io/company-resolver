@@ -33,7 +33,7 @@ import {
   MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
   resultStream,
 } from "./jobs";
-import { isCorporateNumber } from "./reverse";
+import { isLegalEntityNumber } from "./reverse";
 import { COUNTRIES, normalizeCode } from "./securities";
 import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
@@ -285,14 +285,14 @@ const openWithLog = async (c: Context<AppEnv>) => {
 };
 
 app.get("/v1/reverse", async (c) => {
-  const corporateNumber = c.req.query("corporate_number")?.trim() ?? "";
-  if (!isCorporateNumber(corporateNumber)) {
-    return fail("invalid_request", "corporate_number must be a 13-digit corporate number");
+  const legalEntityNumber = c.req.query("legal_entity_number")?.trim() ?? "";
+  if (!isLegalEntityNumber(legalEntityNumber)) {
+    return fail("invalid_request", "legal_entity_number must be a 13-digit legal entity number");
   }
   const { lookup, headers } = await openWithLog(c);
-  const company = await lookup.company(corporateNumber);
+  const company = await lookup.company(legalEntityNumber);
   headers();
-  if (!company) return fail("not_found", "No company has this corporate number");
+  if (!company) return fail("not_found", "No company has this legal entity number");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
   return c.json({ ...company, source: sourceOf(lookup.version, attribution) });
 });

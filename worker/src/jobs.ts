@@ -58,7 +58,7 @@ export type Job = {
 
 /** 結果の CSV で、入力の列の後ろに追加する列 */
 const RESULT_COLUMNS = [
-  "corporate_number",
+  "legal_entity_number",
   "status",
   "same_name_count",
   "resolved_name",
@@ -291,7 +291,7 @@ const resultValues = (
   if (!answer) return emptyValues("invalid");
   const top = answer.candidates[0];
   return [
-    top?.corporate_number ?? null,
+    top?.legal_entity_number ?? null,
     answer.status,
     answer.same_name_count,
     top?.name ?? null,
@@ -396,7 +396,7 @@ export const processChunk = async (
   const companies = await Promise.all(
     answers.map((answer) => {
       const top = answer.candidates[0];
-      return top ? lookup.company(top.corporate_number) : null;
+      return top ? lookup.company(top.legal_entity_number) : null;
     }),
   );
   let next = 0;
