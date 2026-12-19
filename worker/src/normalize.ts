@@ -1,5 +1,7 @@
 // 商号の正規化。dbt のマクロ (macros/normalize.sql) と同じ規則にする (索引はそのマクロで作るため)
 
+import shards from "./forward-shards.json";
+
 const LEGAL_FORMS = [
   ["株式会社", "(株)"],
   ["有限会社", "(有)"],
@@ -69,7 +71,7 @@ export const levenshtein = (a: string, b: string): number => {
  * そのファイルが大きくなる
  */
 export const shardOf = (s: string, n: number): number =>
-  Array.from(s).reduce((h, c) => (h * 131 + (c.codePointAt(0) ?? 0)) % n, 0);
+  Array.from(s).reduce((h, c) => (h * shards.factor + (c.codePointAt(0) ?? 0)) % n, 0);
 
 /** 市区町村の区分。local_government_code を数として n で割った余り (macros/normalize.sql の city_bucket) */
 export const cityBucket = (lgCode: string, n: number): number => (Number(lgCode) || 0) % n;

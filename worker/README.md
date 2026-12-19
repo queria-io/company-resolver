@@ -61,7 +61,9 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 ### 正引き（静的アセット）
 
-`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎日の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_names`・`grams`・`rare_postings` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。分ける数は `build-data.mjs` の `TABLES`・`../dbt_project.yml` の `vars` と `src/forward.ts` で揃える。
+`pnpm build:data`（`scripts/build-data.mjs`）が、FDL の `refs/heads/main` が指すバージョンの `forward` の表を DuckDB で読み、`shard` などの列でファイルに分けて `public/data/` に置き、Worker と一緒にデプロイする。静的アセットはファイルを丸ごとしか読めないので、1 件の検索で読むファイルを小さくするために分ける。dbt の表は分けずに書く（毎日の Sync で上げるファイルを少なくする）。置き場所は列の値で決まる（Worker は目録を読まずにパスを組み立てる）。`exact_names`・`grams`・`rare_postings` の `shard` は `build-data.mjs` が作る（文字のコードポイントを先頭から `h = (h * 131 + コードポイント) % n` で畳んだ値。`src/normalize.ts` の `shardOf` と同じ）。
+
+この3表の名前・分割キー・分割数は、生成側と Worker が共通で読む [src/forward-shards.json](src/forward-shards.json) で指定する。分割数を変えたら索引とテスト用のファイルを作り直す。係数 `factor` は入力補完と町字の番号にも使うため、`../models/names/mart/company_names.py` の `town_of` と揃える。`common_postings` の市区町村の区分数は `../dbt_project.yml` と `src/forward.ts` で揃える。
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|

@@ -13,21 +13,21 @@ import { fileURLToPath } from "node:url";
 
 import { DuckDBInstance } from "@duckdb/node-api";
 
+import shards from "../src/forward-shards.json" with { type: "json" };
+
 /**
  * 表と、ファイルを分ける列 (並べる列)。分けない表は 1 つのファイル。shard を持つ表は、key の列から shard の列を
- * ここで作る (n 個に分ける)。src/forward.ts の同じ表の値と揃える
+ * ここで作る (n 個に分ける)。正引きの3表は Worker と分割定義を共有する
  */
 const TABLES = [
   {
-    name: "exact_names",
-    shard: { key: "core", n: 8192 },
+    ...shards.exact,
     by: ["shard"],
     order: "shard, core, local_government_code, legal_entity_number",
   },
-  { name: "grams", shard: { key: "g", n: 1024 }, by: ["shard"], order: "shard, g" },
+  { ...shards.gram, by: ["shard"], order: "shard, g" },
   {
-    name: "rare_postings",
-    shard: { key: "g", n: 8192 },
+    ...shards.rare,
     by: ["shard"],
     order: "shard, g, local_government_code, legal_entity_number",
   },
@@ -64,7 +64,7 @@ const MAX_FILES = 95_000;
 /** shard の番号を作る SQL。src/normalize.ts の shardOf と同じ値になる */
 const shardSql = ({ key, n }) =>
   `CAST(list_reduce([unicode(substr(${key}, i, 1)) FOR i IN range(1, length(${key}) + 1)], ` +
-  `lambda h, x: (h * 131 + x) % ${n}, 0) AS INTEGER)`;
+  `lambda h, x: (h * ${shards.factor} + x) % ${n}, 0) AS INTEGER)`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

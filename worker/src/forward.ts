@@ -1,5 +1,6 @@
 // 企業名と住所から法人番号の候補を返す。規則は DESIGN.md、索引は models/forward/mart/ の dbt のモデルを静的アセットに置いたもの
 import { type RowReader } from "./assets";
+import shards from "./forward-shards.json";
 import {
   bigrams,
   cityBucket,
@@ -19,10 +20,7 @@ const NATIONAL_ROWS = 10_000;
 const FUZZY_CONCURRENCY = 1;
 /** 編集距離で比べる候補の数 (全国と、住所の市区町村の中から、それぞれ) */
 const COMPARE_TOP = 100;
-/** 索引のファイルの分け方。shard の数は scripts/build-data.mjs の TABLES、区分の数は dbt_project.yml の vars と同じ値にする */
-const NAME_SHARDS = 8192;
-const GRAM_SHARDS = 1024;
-const RARE_SHARDS = 8192;
+/** common_postings の市区町村の区分数。dbt_project.yml の forward_city_buckets と揃える */
 const CITY_BUCKETS = 64;
 
 export type Input = { name: string; address?: string; limit?: number };
@@ -222,9 +220,13 @@ type Posting = Row & { g: string };
 /** 引く bigram と、全国で読むか */
 type Chosen = { g: string; df: number; idf: number; commonId: number | null; national: boolean };
 
-const exactPath = (core: string) => `data/exact_names/${shardOf(core, NAME_SHARDS)}.parquet`;
-const gramPath = (g: string) => `data/grams/${shardOf(g, GRAM_SHARDS)}.parquet`;
-const rarePath = (g: string) => `data/rare_postings/${shardOf(g, RARE_SHARDS)}.parquet`;
+const pathFor =
+  ({ name, shard }: typeof shards.exact) =>
+  (key: string) =>
+    `data/${name}/${shardOf(key, shard.n)}.parquet`;
+const exactPath = pathFor(shards.exact);
+const gramPath = pathFor(shards.gram);
+const rarePath = pathFor(shards.rare);
 const commonPath = (id: number, bucket: number) => `data/common_postings/${id}/${bucket}.parquet`;
 
 export type Ranked = { p: Row; ed: number; cityOk: boolean; label?: string };
