@@ -1,11 +1,5 @@
-import {
-  type DataFile,
-  openRef,
-  type Ref,
-  type Store,
-  tableFiles,
-  type Version,
-} from "@queria-io/fdl";
+import { type Followed, followMain } from "@queria-io/api-kit";
+import { type DataFile, type Store, tableFiles, type Version } from "@queria-io/fdl";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
@@ -52,7 +46,7 @@ export const fromVersion = (at: StoreAt, root: string, version: Version): Index 
 });
 
 const manifests = new Map<string, Promise<Index>>();
-const mains = new Map<string, { ref: Ref; last?: { id: string; index: Index } }>();
+const mains = new Map<string, Followed<Index>>();
 
 /**
  * 置き場の索引のファイル一覧。覚えている refs/heads/main のバージョンですぐ答え、refs は waitUntil で裏で読み直す。
@@ -76,18 +70,13 @@ export const loadIndex = async (
     }
     return found;
   }
-  let entry = mains.get(source);
-  if (!entry) {
-    entry = { ref: openRef(at(source), "refs/heads/main") };
-    mains.set(source, entry);
+  let follow = mains.get(source);
+  if (!follow) {
+    const store = at(source);
+    follow = followMain(store, (v) => fromVersion(at, source, v));
+    mains.set(source, follow);
   }
-  const main = entry;
-  const v = await main.ref.current();
-  waitUntil(main.ref.refresh().catch(console.error));
-  if (main.last?.id === v.record.id) return main.last.index;
-  const index = fromVersion(at, source, v);
-  main.last = { id: v.record.id, index };
-  return index;
+  return (await follow(waitUntil)).value;
 };
 
 /** テーブルのファイルのうち、パスの「shard=値/」が shard のもの */
