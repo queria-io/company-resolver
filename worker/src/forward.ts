@@ -660,6 +660,7 @@ const answerByFuzzy = (
 
 /**
  * 正引き。まず商号が同じ法人を引き、それで答えが決まらない問い合わせだけ bigram の索引で近い商号を検索する。
+ * 引く bigram を決める表は、商号が同じ法人の表と並べて読む (答えが決まるのを待ってから読むと、往復が 1 回増える)。
  * 複数の問い合わせは並べて読む (同じファイルは 1 回だけ読む)。応答は inputs と同じ順
  */
 export const forwardMany = async (
@@ -676,13 +677,16 @@ export const forwardMany = async (
     return ownerOf(q.core, await loadPublicBodies(read), read, (p) => usable(q, p));
   };
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
-  const exact = await Promise.all(
-    queries.map(async (q) =>
-      q.core === ""
-        ? []
-        : (await read<Row>(exactPath(q.core))).filter((p) => p.core === q.core && usable(q, p)),
+  const [exact, grams] = await Promise.all([
+    Promise.all(
+      queries.map(async (q) =>
+        q.core === ""
+          ? []
+          : (await read<Row>(exactPath(q.core))).filter((p) => p.core === q.core && usable(q, p)),
+      ),
     ),
-  );
+    Promise.all(queries.map((q) => chooseGrams(q, read))),
+  ]);
   const answers = queries.map((q, i) => answerByExact(q, cityOf, exact[i]));
   const rest = queries.flatMap((_, i) => (answers[i] === null ? [i] : []));
   // 近い商号の検索は FUZZY_CONCURRENCY 件ずつ進める (1 件で数 MB を読むので、全部を並べるとメモリが足りない)
@@ -692,10 +696,7 @@ export const forwardMany = async (
         const q = queries[i];
         // 先頭の持ち主は bigram の索引と関係なく求まるので、並べて読む
         const [{ chosen, rows }, owner] = await Promise.all([
-          chooseGrams(q, read).then(async (chosen) => ({
-            chosen,
-            rows: await postingsOf(q, chosen, read),
-          })),
+          postingsOf(q, grams[i], read).then((rows) => ({ chosen: grams[i], rows })),
           ownerOfQuery(q, exact[i]),
         ]);
         answers[i] = answerByFuzzy(q, cityOf, exact[i], chosen, rows, owner);

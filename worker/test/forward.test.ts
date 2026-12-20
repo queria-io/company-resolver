@@ -149,16 +149,42 @@ describe("/v1/forward", () => {
     expect(Number(res.headers.get("X-Asset-Reads"))).toBeGreaterThan(0);
   });
 
-  it("商号が同じ法人で決まれば、bigram の索引は引かない", async () => {
-    const rowsRead = async (query: Record<string, string>) =>
-      Number(
-        (await app.request(`/v1/forward?${new URLSearchParams(query)}`, {}, env)).headers.get(
-          "X-Asset-Reads",
-        ),
+  it("商号が同じ法人で決まれば、bigram の行は読まない", async () => {
+    const pathsRead = async (name: string) => {
+      const paths: string[] = [];
+      const files = assetFiles(env.ASSETS);
+      const read = rowReader(
+        (path) => {
+          paths.push(path);
+          return files(path);
+        },
+        { reads: 0, bytes: 0 },
       );
-    const exact = await rowsRead({ name: "株式会社クエリア", address: "東京都千代田区" });
-    const fuzzy = await rowsRead({ name: "株式会社クエア", address: "東京都千代田区" });
-    expect(exact).toBeLessThan(fuzzy);
+      await forwardOf(read, await loadCities(read), { name, address: "東京都千代田区" });
+      return paths.filter((p) => p.includes("_postings/"));
+    };
+    expect(await pathsRead("株式会社クエリア")).toEqual([]);
+    expect((await pathsRead("株式会社クエリ")).length).toBeGreaterThan(0);
+  });
+
+  it("引く bigram を決める表は、商号が同じ法人の表と並べて読み始める", async () => {
+    const started: string[] = [];
+    const files = assetFiles(env.ASSETS);
+    let exactDone = false;
+    const read = rowReader(
+      (path) => {
+        if (path.includes("grams/")) started.push(exactDone ? "after" : "before");
+        if (!path.includes("exact_names/")) return files(path);
+        return files(path).then((file) => {
+          exactDone = true;
+          return file;
+        });
+      },
+      { reads: 0, bytes: 0 },
+    );
+    await forwardOf(read, await loadCities(read), { name: "株式会社クエア" });
+    expect(started.length).toBeGreaterThan(0);
+    expect(started.every((s) => s === "before")).toBe(true);
   });
 });
 
