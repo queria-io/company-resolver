@@ -36,12 +36,10 @@ export const RULES = [
   "legal_form",
   "city_match",
   "city_search",
-  "city_rank",
+  "score",
   "same_name_candidates",
   "prefix_owner",
-  "prefix_rank",
   "former_name",
-  "candidate_weights",
   "town_match",
 ] as const;
 export type Rule = (typeof RULES)[number];
@@ -514,7 +512,7 @@ const ownerAnswer = (
     if (others === null) return null;
     // 持ち主の商号で始まる別の法人が、持ち主の後ろの文字数より少ない編集で入力に届くなら、入力はその法人の
     // 誤字と読める (茨城県交通サビース → 茨城県交通サービス)。持ち主を先頭に並べない
-    // 商号の先頭が入力と同じ法人 (prefix_rank の prefix) があれば、入力はその法人の末尾が欠けた名前と読める
+    // 商号の先頭が入力と同じ法人 (score の prefix) があれば、入力はその法人の末尾が欠けた名前と読める
     // (茨城県交通サー → 茨城県交通サービス)。機関の部局では見ない (後ろに続く商号は部局の中の別の組織)
     const rest = Array.from(q.core).length - Array.from(owners[0].core).length;
     if (
@@ -552,25 +550,32 @@ const ownerAnswer = (
   return answerOf(q, cityOf, status, picked.length, [...parents, ...others]);
 };
 
-/** 正引きで 1 社に絞れないときに使う、編集距離を単位とした候補順位の重み */
-const CANDIDATE_WEIGHTS = {
-  prefixDistance: 0.75,
-  cityMismatch: 1,
-  legalFormMismatch: 0.5,
-  exactFormerName: -0.25,
-  townMatch: -1,
+/**
+ * score: 候補を並べる 1 つの値 (小さいほど前)。照合判定 (先頭の候補) と候補の順位の両方に使う。単位は商号の編集距離
+ */
+const SCORE_WEIGHTS = {
+  prefix: 0.75,
+  city: 1,
+  legalForm: 0.5,
+  former: 0.25,
+  town: 1,
 };
-/** town_match: 照合判定に使う比較順で、町字まで合う法人を前に並べる編集距離の数 */
-const TOWN_BONUS = 1;
 
-const candidateCost = (q: Query, r: Ranked & { legal: boolean }): number => {
-  const name = r.label === "prefix" ? CANDIDATE_WEIGHTS.prefixDistance : r.ed;
-  const city =
-    q.on("city_rank") && q.cityCodes.size > 0 && !r.cityOk ? CANDIDATE_WEIGHTS.cityMismatch : 0;
-  const legalForm = r.legal ? 0 : CANDIDATE_WEIGHTS.legalFormMismatch;
-  const formerName = r.ed === 0 && r.p.former ? CANDIDATE_WEIGHTS.exactFormerName : 0;
-  const town = townOk(q, r.p) ? CANDIDATE_WEIGHTS.townMatch : 0;
-  return name + city + legalForm + formerName + town;
+/** 住所の町字が分かり、市区町村と町字が同じ法人か (規則の有無によらない) */
+const townHit = (q: Query, p: Row): boolean => q.town !== null && p.town === q.town && q.cityOk(p);
+
+const scoreOf = (
+  q: Query,
+  r: { p: Row; ed: number; cityOk: boolean; legal: boolean; label?: string },
+) => {
+  if (!q.on("score")) return r.ed;
+  const w = SCORE_WEIGHTS;
+  const name = r.label === "prefix" ? w.prefix : r.ed;
+  const city = q.cityCodes.size > 0 && !r.cityOk ? w.city : 0;
+  const legalForm = r.legal ? 0 : w.legalForm;
+  const former = r.ed === 0 && r.p.former ? w.former : 0;
+  const town = townHit(q, r.p) ? w.town : 0;
+  return name + city + legalForm - former - town;
 };
 
 /** bigram の索引で見つけた近い商号を候補に並べた応答 */
@@ -599,35 +604,28 @@ const answerByFuzzy = (
     idf,
     q.core,
   );
-  // 照合判定と、同じ法人のどの商号を残すかには従来の比較順を使う。
-  const penalty = (cityOk: boolean) => (cityOk || !q.on("city_rank") ? 0 : 2);
-  // town_match: 町字まで合う法人は、編集距離 TOWN_BONUS 分だけ前に並べる
-  const bonus = (p: Row) => (townOk(q, p) ? TOWN_BONUS : 0);
-  // prefix_rank: 入力が商号の先頭と一致して後ろに文字が続く候補は、編集距離 1 として並べる。
-  // 同じ順位の中では編集距離の短い候補を先にする
+  // score: 入力が商号の先頭と一致して後ろに文字が続く候補 (末尾が欠けた入力)
   const prefixed = (p: Row) =>
-    q.on("prefix_rank") && p.core.length > q.core.length && p.core.startsWith(q.core);
-  const rankEd = (r: { p: Row; ed: number }) => (prefixed(r.p) ? Math.min(r.ed, 1) : r.ed);
+    q.on("score") && p.core.length > q.core.length && p.core.startsWith(q.core);
   const byKey = new Map([...rows, ...sameName].map((p) => [rowKey(p), p]));
   const sorted = [...new Set([...national.keys(), ...local.keys()])]
     .flatMap((key) => {
       const p = byKey.get(key);
       if (!p) return [];
       const score = Math.max(national.get(key) ?? 0, local.get(key) ?? 0);
-      return [
-        {
-          p,
-          score,
-          ed: levenshtein(q.core, p.core),
-          cityOk: q.cityOk(p),
-          legal: q.legalOk(p),
-          ...(prefixed(p) ? { label: "prefix" } : {}),
-        },
-      ];
+      const r = {
+        p,
+        score,
+        ed: levenshtein(q.core, p.core),
+        cityOk: q.cityOk(p),
+        legal: q.legalOk(p),
+        ...(prefixed(p) ? { label: "prefix" } : {}),
+      };
+      return [{ ...r, cost: scoreOf(q, r) }];
     })
     .sort(
       (a, b) =>
-        rankEd(a) + penalty(a.cityOk) - bonus(a.p) - (rankEd(b) + penalty(b.cityOk) - bonus(b.p)) ||
+        a.cost - b.cost ||
         a.ed - b.ed ||
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
@@ -655,14 +653,7 @@ const answerByFuzzy = (
     : ranked.length > 0
       ? "candidates"
       : "not_found";
-  const displayed =
-    status === "candidates" && q.on("candidate_weights")
-      ? ranked
-          .map((r) => ({ r, cost: candidateCost(q, r) }))
-          .sort((a, b) => a.cost - b.cost)
-          .map(({ r }) => r)
-      : ranked;
-  return answerOf(q, cityOf, status, sameCount, displayed);
+  return answerOf(q, cityOf, status, sameCount, ranked);
 };
 
 /**

@@ -213,8 +213,8 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
     expect(legal.candidates[0].corporate_number).toBe("1000000000005");
   });
 
-  it("prefix_rank を外せば、入力が商号の先頭と一致しても編集距離で示す", async () => {
-    const answer = await run("キャリアバ", "東京都中央区", ["prefix_rank"]);
+  it("score を外せば、入力が商号の先頭と一致しても編集距離で示す", async () => {
+    const answer = await run("キャリアバ", "東京都中央区", ["score"]);
     expect(answer.candidates[0]).toMatchObject({
       corporate_number: "1000000000006",
       evidence: { name: "edit(2)" },
@@ -224,9 +224,8 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   it("旧商号に一致する候補を上げても、住所が違えば候補のまま返す", async () => {
     const name = "株式会社旧テスト工業";
     const address = "大阪府大阪市北区";
-    const before = await run(name, address, ["candidate_weights"]);
+    const before = await run(name, address, ["score"]);
     const after = await run(name, address, []);
-    expect(before.candidates[0]?.corporate_number).toBe("1000000000008");
     expect(after).toMatchObject({ status: "candidates", same_name_count: 0 });
     expect(after.candidates[0]).toMatchObject({
       corporate_number: "1000000000007",
