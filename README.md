@@ -61,7 +61,7 @@ export AWS_SECRET_ACCESS_KEY=…
 
 ```bash
 pnpm mirror       # 逆引きの索引を data.queria.io から自分のバケットにコピーする
-pnpm build:data   # 正引きの索引を public/data/ に置く（約 1.3 GB、数十分かかる）
+pnpm build:data   # worker/README.md の公開版取得用の認証を設定し、正引きの索引を public/data/ に置く（約 1.3 GB、数十分かかる）
 pnpm self-host
 ```
 

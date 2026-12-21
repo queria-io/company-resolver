@@ -11,20 +11,15 @@ clean-targets:
   - "dbt_packages"
 
 # 逆引きの Worker (worker/src/reverse.ts) は DuckLake のカタログを読まず、ここで書いた Parquet を直接読む。
-# 正引きの表は Worker のビルド (worker/scripts/build-data.mjs) がファイルに分けて静的アセットに置く。
+# 正引きの表は Worker のビルド (sdb build) がファイルに分けて静的アセットに置く。
 # 表はまるごと作り直す (incremental にすると削除ファイルができ、逆引きの Worker が問い合わせのたびに削除ファイルも読む)。
 # 行グループの大きさはスキーマに付ける (dbt は __dbt_tmp に書いてから改名するので、テーブルに付けても効かない)。
 # 大きさは DuckDB が並列に書く単位 (122,880 行) を割り切るものにする。DuckDB はベクトル (2,048 行) より
 # 小さい行グループを書かないので、2,048 行が最小
-# 正引きの索引の分け方。dbt は common_postings を分ける列 (common_id・bucket) を作り、worker/scripts/build-data.mjs が
-# その列でファイルに分ける (exact_names・grams・rare_postings の shard は build-data.mjs が作る)。
-# worker/src/forward.ts の同じ名前の値と揃える
+# 正引きの配布用ファイルは worker/src/sdb.config.ts の規則で分割する。
 vars:
   # generate_alias_name (shared/macros) が mart のテーブル名から mart_・スキーマ名・データセット名を外す
   public_names: true
-  # 出現する法人がこれを超える bigram を共通の bigram とする。全国で読む行の上限と同じ値
-  forward_national_rows: 10000
-  forward_city_buckets: 64
   # 候補の検索 (/v1/autocomplete)。前方一致する法人がこれを超える接頭辞は、上位の候補を前もって並べる
   autocomplete_leaf_companies: 256
   # 前もって並べる候補の数。worker/src/autocomplete.ts の MAX_LIMIT と同じ値
@@ -40,7 +35,7 @@ models:
     # (pre-hook の書き換えが確定する前に、Python のモデルが別の接続でカタログに書いて「database is locked」になる)
     names:
       +schema: forward
-    # 正引き (/v1/forward)。表は分けずに書く。Worker のビルド (worker/scripts/build-data.mjs) が、shard などの
+    # 正引き (/v1/forward)。表は分けずに書く。Worker のビルド (sdb build) が、shard などの
     # 列でファイルに分けて静的アセットに置く (静的アセットは丸ごとしか読めないので、1 件の検索で読むファイルを小さくする)
     forward:
       +schema: forward

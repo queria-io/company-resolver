@@ -1,12 +1,11 @@
 import { type Followed, followMain } from "@queria-io/api-kit";
-import { type DataFile, type Store, tableFiles, type Version } from "@queria-io/fdl";
+import { type DataFile, type Store, readVersion, tableFiles, type Version } from "@queria-io/fdl";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
 
-// 逆引きの索引のファイルの置き場を引く (正引きの索引は静的アセット。src/assets.ts)。Worker が知るのは置き場 (DATA_SOURCE) だけにする。
-//   - 「…/」: FDL のデータセット (Queria の company_resolver)。refs/heads/main が指すバージョンの
-//     tables.json (テーブルごとのファイル一覧) から引く。毎月の Sync で main が進めば、デプロイなしで読む先が切り替わる
+// 逆引きの索引のファイルの置き場を引く (正引きの索引は静的アセット。src/assets.ts)。置き場 (DATA_SOURCE) と取得する版を受け取る。
+//   - 「…/」: 法人番号からの逆引きには同梱の入力版を指定し、証券コードの検索だけ main を追う。
 //   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.companies": ["reverse/companies/shard=001/a.parquet"], … } }。
 //     パスは目録からの相対。テストで使う
 
@@ -45,19 +44,19 @@ export const fromVersion = (at: StoreAt, root: string, version: Version): Index 
   tables: byTable((t) => tableFiles(version, t) ?? []),
 });
 
+export type LookupSource =
+  | { version: string }
+  | { followMain: true; waitUntil: (p: Promise<unknown>) => void };
 const manifests = new Map<string, Promise<Index>>();
 const mains = new Map<string, Followed<Index>>();
 
-/**
- * 置き場の索引のファイル一覧。覚えている refs/heads/main のバージョンですぐ答え、refs は waitUntil で裏で読み直す。
- * Sync で main が進めば次の問い合わせから新しいバージョンを読み、読み直しに失敗したら前の一覧を使い続ける。
- * 目録 (….json) はテストで使い、中身は変わらないので isolate の中で 1 回だけ読む
- */
+/** 指定版は取り下げを見逃さないよう、問い合わせ・チャンクごとに readVersion で開く。 */
 export const loadIndex = async (
   at: StoreAt,
   source: string,
-  waitUntil: (p: Promise<unknown>) => void = () => {},
+  selection: LookupSource,
 ): Promise<Index> => {
+  if ("version" in selection && !selection.version) throw Error("missing bundled version");
   if (source.endsWith(".json")) {
     let found = manifests.get(source);
     if (!found) {
@@ -68,7 +67,16 @@ export const loadIndex = async (
       manifests.set(source, read);
       found = read;
     }
-    return found;
+    const index = await found;
+    if ("version" in selection && selection.version !== index.version)
+      throw Error("reverse manifest version mismatch");
+    return index;
+  }
+  if ("version" in selection) {
+    const version = await readVersion(at(source), selection.version);
+    if (!Object.hasOwn(version.files.tables, "reverse.companies"))
+      throw Error("missing reverse.companies");
+    return fromVersion(at, source, version);
   }
   let follow = mains.get(source);
   if (!follow) {
@@ -76,7 +84,7 @@ export const loadIndex = async (
     follow = followMain(store, (v) => fromVersion(at, source, v));
     mains.set(source, follow);
   }
-  return (await follow(waitUntil)).value;
+  return (await follow(selection.waitUntil)).value;
 };
 
 /** テーブルのファイルのうち、パスの「shard=値/」が shard のもの */

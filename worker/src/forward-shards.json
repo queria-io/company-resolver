@@ -1,6 +1,0 @@
-{
-  "factor": 131,
-  "exact": { "name": "exact_names", "shard": { "key": "core", "n": 8192 } },
-  "gram": { "name": "grams", "shard": { "key": "g", "n": 1024 } },
-  "rare": { "name": "rare_postings", "shard": { "key": "g", "n": 8192 } }
-}

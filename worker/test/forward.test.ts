@@ -1,7 +1,7 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { assetFiles, rowReader } from "../src/assets";
+import { assetFiles, database } from "../src/assets";
 import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
 import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
@@ -153,7 +153,7 @@ describe("/v1/forward", () => {
     const pathsRead = async (name: string) => {
       const paths: string[] = [];
       const files = assetFiles(env.ASSETS);
-      const read = rowReader(
+      const read = await database(
         (path) => {
           paths.push(path);
           return files(path);
@@ -161,7 +161,7 @@ describe("/v1/forward", () => {
         { reads: 0, bytes: 0 },
       );
       await forwardOf(read, await loadCities(read), { name, address: "東京都千代田区" });
-      return paths.filter((p) => p.includes("_postings/"));
+      return paths.filter((p) => p.includes("byText_rare/") || p.includes("byText_hot/"));
     };
     expect(await pathsRead("株式会社クエリア")).toEqual([]);
     expect((await pathsRead("株式会社クエリ")).length).toBeGreaterThan(0);
@@ -171,10 +171,10 @@ describe("/v1/forward", () => {
     const started: string[] = [];
     const files = assetFiles(env.ASSETS);
     let exactDone = false;
-    const read = rowReader(
+    const read = await database(
       (path) => {
-        if (path.includes("grams/")) started.push(exactDone ? "after" : "before");
-        if (!path.includes("exact_names/")) return files(path);
+        if (path.includes("byText_terms/")) started.push(exactDone ? "after" : "before");
+        if (!path.includes("byName/")) return files(path);
         return files(path).then((file) => {
           exactDone = true;
           return file;
@@ -225,7 +225,7 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
 
 describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   const run = async (name: string, address: string, off: Rule[]) => {
-    const read = rowReader(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
     return forwardOf(read, await loadCities(read), { name, address }, new Set(off));
   };
 

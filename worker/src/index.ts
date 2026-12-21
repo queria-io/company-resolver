@@ -1,3 +1,4 @@
+import { publishedFile } from "./published";
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
 import {
@@ -11,7 +12,9 @@ import {
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import { type AssetLog, assetFiles, loadVersion, rowReader } from "./assets";
+import plan from "./layout-plan.json";
+import { createProbe, type Plan, type Summary } from "./layout-probe";
+import { type AssetLog, indexFiles, loadIndex, database } from "./assets";
 import {
   EDINET_ATTRIBUTION,
   HOUJIN_ATTRIBUTION,
@@ -27,7 +30,6 @@ import {
   createJob,
   isJobId,
   type JobMessage,
-  jobSource,
   jobStatus,
   loadJob,
   MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
@@ -41,8 +43,11 @@ import { DOCS_HTML, openapi } from "./openapi";
 /** DataEnv は逆引きの索引 (Parquet) の置き場 (src/lookup.ts) */
 export type Env = DataEnv &
   ApiBindings & {
-    /** 正引きの索引。Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) */
+    /** 正引きの索引。Worker と一緒にデプロイした静的アセット (sdb build が public/data/ に置く) */
     ASSETS: Fetcher;
+    SDB_PUBLISHED_TOKEN?: string;
+    LAYOUT_METRICS?: AnalyticsEngineDataset;
+    INDEX_BUCKET?: R2Bucket;
     /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
     BATCH_LIMITER?: RateLimit;
     /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */
@@ -100,18 +105,34 @@ const inputOf = (name: unknown, address: unknown, limit: unknown): Input | strin
 };
 
 /** 静的アセットの索引を読む口と、読んだファイルの数・量 */
-const assets = (fetcher: Fetcher) => {
+const probe = "revision" in plan ? createProbe(plan as Plan, () => {}) : undefined;
+const assets = async (env: Env, kind?: "single" | "batch") => {
   const log: AssetLog = { reads: 0, bytes: 0 };
-  const files = assetFiles(fetcher);
-  return { read: rowReader(files, log), log, version: loadVersion(files) };
+  const files = indexFiles(env);
+  const manifest = await loadIndex(files);
+  const sink = env.LAYOUT_METRICS;
+  const active =
+    kind && sink && manifest.revision === probe?.revision ? probe?.start(log, kind) : undefined;
+  const read = await database(files, log, manifest, active?.reader);
+  return {
+    read,
+    log,
+    version: manifest.version,
+    finish: () =>
+      active?.finish((s: Summary) =>
+        sink?.writeDataPoint({
+          blobs: [s.revision, s.candidate, s.kind],
+          doubles: [s.count, s.bytes, s.estimatedBytes, s.reads, s.estimatedReads],
+        }),
+      ),
+  };
 };
-
 /** 正引きの索引で答えた結果の出典 */
 const forwardSource = (version: string | null) => sourceOf(version, [HOUJIN_ATTRIBUTION]);
 
 /** 索引のバージョンと、読んだファイルの数と量 (計測用) */
-const assetHeaders = async (c: Context<AppEnv>, log: AssetLog, version: Promise<string | null>) => {
-  c.header("X-Data-Version", (await version) ?? "");
+const assetHeaders = (c: Context<AppEnv>, log: AssetLog, version: string) => {
+  c.header("X-Data-Version", version);
   c.header("X-Asset-Reads", String(log.reads));
   c.header("X-Asset-Bytes", String(log.bytes));
 };
@@ -119,10 +140,11 @@ const assetHeaders = async (c: Context<AppEnv>, log: AssetLog, version: Promise<
 app.get("/v1/forward", async (c) => {
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
   if (typeof input === "string") return fail("invalid_request", input);
-  const { read, log, version } = assets(c.env.ASSETS);
+  const { read, log, version, finish } = await assets(c.env, "single");
   const answer = await forward(read, await loadCities(read), input);
-  await assetHeaders(c, log, version);
-  return c.json({ ...answer, source: forwardSource(await version) });
+  finish();
+  assetHeaders(c, log, version);
+  return c.json({ ...answer, source: forwardSource(version) });
 });
 
 // 入力の途中から前方一致する法人の候補。name は商号の途中まで (平仮名・片仮名のフリガナも引ける)、limit は 1〜20 (既定 10)
@@ -134,12 +156,12 @@ app.get("/v1/autocomplete", async (c) => {
   }
   const limit = limitOf(c.req.query("limit"), MAX_SUGGESTIONS);
   if (typeof limit === "string") return fail("invalid_request", limit);
-  const { read, log, version } = assets(c.env.ASSETS);
+  const { read, log, version } = await assets(c.env);
   const candidates = await autocomplete(read, await loadCities(read), name, limit);
-  await assetHeaders(c, log, version);
+  assetHeaders(c, log, version);
   return c.json({
     candidates,
-    source: sourceOf(await version, [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]),
+    source: sourceOf(version, [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]),
   });
 });
 
@@ -170,12 +192,13 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   if (c.env.BATCH_LIMITER && ip && !(await c.env.BATCH_LIMITER.limit({ key: ip })).success) {
     return fail("rate_limited", RATE_LIMITED);
   }
-  const { read, log, version } = assets(c.env.ASSETS);
+  const { read, log, version, finish } = await assets(c.env, "batch");
   const answers = await forwardMany(read, await loadCities(read), inputs);
-  await assetHeaders(c, log, version);
+  finish();
+  assetHeaders(c, log, version);
   return c.json({
     results: answers.map((a, i) => ({ input: echoes[i], ...a })),
-    source: forwardSource(await version),
+    source: forwardSource(version),
   });
 };
 
@@ -233,13 +256,15 @@ app.post("/v1/jobs", async (c) => {
   if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
+  const { version, revision } = await loadIndex(indexFiles(c.env));
   const job = await createJob(c.env, body, {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
     // 回数は見出しを確かめたあとに数える (列の名前の誤りで回数を使わない)
     limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
-    version: await loadVersion(assetFiles(c.env.ASSETS)),
+    version,
+    revision,
   });
   if ("error" in job) return fail(JOB_ERROR_CODE[job.status], job.error);
   return c.json(await jobStatus(c.env, job), 202);
@@ -256,27 +281,33 @@ app.get("/v1/jobs/:id/result", async (c) => {
   const id = c.req.param("id");
   const job = isJobId(id) ? await loadJob(c.env, id) : null;
   if (!job) return fail("not_found", "No such job");
-  if ((await jobStatus(c.env, job)).status !== "done") {
+  const status = await jobStatus(c.env, job);
+  if (status.status === "restart_required") {
+    return errorResponse(
+      new ApiError(
+        "job_restart_required",
+        "The index changed repeatedly. Automatic retries exhausted. Submit the entire CSV as a new job.",
+        409,
+      ),
+    );
+  }
+  if (status.status !== "done") {
     return errorResponse(new ApiError("job_running", "The job has not finished", 409));
   }
   return c.body(resultStream(c.env, job), 200, {
     "content-type": "text/csv; charset=utf-8",
     "content-disposition": `attachment; filename="${id}.csv"`,
-    ...sourceHeaders(jobSource(job)),
+    ...sourceHeaders(status.source),
   });
 });
 
 /** 逆引きの索引を開く。読んだ回数と量をヘッダに出す (計測用) */
-const openWithLog = async (c: Context<AppEnv>) => {
+const openWithLog = async (c: Context<AppEnv>, selection: Parameters<typeof openLookup>[1]) => {
   const log = { reads: 0, bytes: 0 };
-  const lookup = await openLookup(
-    c.env,
-    (bytes) => {
-      log.reads += 1;
-      log.bytes += bytes;
-    },
-    (p) => c.executionCtx.waitUntil(p),
-  );
+  const lookup = await openLookup(c.env, selection, (bytes) => {
+    log.reads += 1;
+    log.bytes += bytes;
+  });
   const headers = () => {
     c.header("X-R2-Reads", String(log.reads));
     c.header("X-R2-Bytes", String(log.bytes));
@@ -289,12 +320,17 @@ app.get("/v1/reverse", async (c) => {
   if (!isLegalEntityNumber(legalEntityNumber)) {
     return fail("invalid_request", "legal_entity_number must be a 13-digit legal entity number");
   }
-  const { lookup, headers } = await openWithLog(c);
+  const { lookup, headers } = await openWithLog(c, {
+    version: (await loadIndex(indexFiles(c.env))).version,
+  });
   const company = await lookup.company(legalEntityNumber);
   headers();
   if (!company) return fail("not_found", "No company has this legal entity number");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
-  return c.json({ ...company, source: sourceOf(lookup.version, attribution) });
+  return c.json({
+    ...company,
+    source: { ...sourceOf(lookup.version, attribution), reverse_version: lookup.version },
+  });
 });
 
 // 証券コード (日本、4 桁か 5 桁) かティッカー (米国) から会社の ID を引く。country は JP (既定) か US
@@ -305,7 +341,10 @@ app.get("/v1/securities/:code{.+}", async (c) => {
   if (!country) return fail("invalid_request", "country must be JP or US");
   const code = normalizeCode(country, c.req.param("code"));
   if (!code) return fail("invalid_request", "The securities code or ticker is malformed");
-  const { lookup, headers } = await openWithLog(c);
+  const { lookup, headers } = await openWithLog(c, {
+    followMain: true,
+    waitUntil: (p) => c.executionCtx.waitUntil(p),
+  });
   const companies = await lookup.securities(country, code);
   headers();
   if (companies.length === 0) return fail("not_found", "No company has this code");
@@ -330,6 +369,9 @@ const answerHead = (request: Request) =>
     : null;
 
 export default {
-  fetch: (request, env, ctx) => answerHead(request) ?? app.fetch(request, env, ctx),
+  fetch: (request, env, ctx) =>
+    new URL(request.url).pathname.startsWith("/_sdb/")
+      ? publishedFile(request, env)
+      : (answerHead(request) ?? app.fetch(request, env, ctx)),
   queue: (batch: MessageBatch<JobMessage>, env: Env) => consumeJobs(batch, env),
 } satisfies ExportedHandler<Env, JobMessage>;

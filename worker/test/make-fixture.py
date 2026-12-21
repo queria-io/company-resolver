@@ -210,9 +210,9 @@ def main() -> None:
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
-        # 共通の bigram (common_postings) と、候補を前もって並べる接頭辞 (autocomplete_top_candidates) の経路も試すよう、閾値を小さくする
+        # 入力補完の接頭辞は dbt で閾値を下げて試す
         subprocess.run(
-            ["dbt", "run", "--quiet", "--vars", '{"forward_national_rows": 2, "autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
+            ["dbt", "run", "--quiet", "--vars", '{"autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
         )
         con = duckdb.connect()
         con.execute(f"ATTACH 'ducklake:sqlite:{tmp}/work.sqlite' AS c (READ_ONLY)")
@@ -221,6 +221,9 @@ def main() -> None:
         subprocess.run(
             ["node", "scripts/build-data.mjs", "--catalog", f"ducklake:sqlite:{tmp}/work.sqlite", str(FIXTURE / "assets")],
             cwd=ROOT / "worker", check=True,
+        )
+        subprocess.run(
+            ["pnpm", "exec", "oxfmt", "test/fixture/assets/data/version.json"], cwd=ROOT / "worker", check=True
         )
         # 正引きの表は assets/ に分けて置いたので、dbt が書いたファイルは残さない
         shutil.rmtree(FIXTURE / "forward")

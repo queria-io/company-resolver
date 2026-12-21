@@ -65,7 +65,8 @@ describe("/v1/reverse", () => {
       },
       source: {
         dataset: "queria/company_resolver",
-        version: expect.any(String),
+        version: "local",
+        reverse_version: "local",
         attribution: `${HOUJIN_ATTRIBUTION} / ${INVOICE_ATTRIBUTION}`,
       },
     });

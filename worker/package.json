@@ -8,7 +8,7 @@
     "self-host": "cf deploy --mode self-host",
     "mirror": "uvx --from 'fdl-cli[s3]>=0.45.1' fdl mirror https://data.queria.io/datasets/queria/company_resolver/ s3://${R2_BUCKET:-company-resolver-data}/datasets/queria/company_resolver/",
     "build": "pnpm build:data",
-    "build:data": "node scripts/build-data.mjs",
+    "build:data": "sdb build",
     "deploy": "pnpm build && cf deploy",
     "deploy:stg": "pnpm build && cf deploy --mode stg",
     "test": "vitest run",
@@ -20,13 +20,15 @@
     "@queria-io/api-kit": "workspace:*",
     "@queria-io/fdl": "^0.22.1",
     "hono": "^4.13.14",
-    "hyparquet": "^1.32.0"
+    "hyparquet": "^1.32.0",
+    "static-db-builder": "file:./vendor/static-db-builder"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@cloudflare/vitest-plugin": "^1.0.0",
     "@cloudflare/workers-types": "^5.20261014.1",
     "@duckdb/node-api": "2.0.0-r.1",
+    "@types/node": "26.6.12",
     "cf": "1.1.0",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.76.0",

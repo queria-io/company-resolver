@@ -3,16 +3,12 @@
 // そうでなければその接頭辞の行 (autocomplete_leaf_candidates) を 1 つのファイルから読んで並べる。
 // 前方一致する法人が limit に足りなければ、正引きの近い商号の候補 (誤字・途中の一致・旧商号) で埋める
 // (候補を出すことを、出した候補の正しさより優先する)
-import { type RowReader } from "./assets";
+import { type Client } from "./assets";
 import { type City, forward } from "./forward";
-import { kanaKey, shardOf } from "./normalize";
+import { kanaKey } from "./normalize";
 
 /** 返す候補の数の上限。dbt_project.yml の autocomplete_top と同じ値 */
 export const MAX_LIMIT = 20;
-/** 索引のファイルの分け方。scripts/build-data.mjs の TABLES と同じ値にする */
-const TOP_SHARDS = 1024;
-const LEAF_SHARDS = 8192;
-
 type Kind = "name" | "furigana";
 type Row = {
   key: string;
@@ -52,9 +48,9 @@ let cachedDense: Set<string> | null = null;
  * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
  * 決着しない)。失敗したときは覚えない (次の問い合わせで読み直す)
  */
-const loadDense = async (read: RowReader): Promise<Set<string>> => {
+const loadDense = async (read: Client): Promise<Set<string>> => {
   if (cachedDense) return cachedDense;
-  const rows = await read<{ prefix: string }>("data/autocomplete_dense_prefixes.parquet");
+  const rows = await read.autocomplete_dense_prefixes.all();
   cachedDense = new Set(rows.map((r) => r.prefix));
   return cachedDense;
 };
@@ -100,7 +96,7 @@ const leafOf = (key: string, dense: ReadonlySet<string>): string => {
 };
 
 export const autocomplete = async (
-  read: RowReader,
+  read: Client,
   cities: readonly City[],
   name: string,
   limit: number,
@@ -109,21 +105,8 @@ export const autocomplete = async (
   if (key === "") return [];
   const dense = await loadDense(read);
   const rows = dense.has(key)
-    ? (
-        await read<Row & { prefix: string }>(
-          `data/autocomplete_top_candidates/${shardOf(key, TOP_SHARDS)}.parquet`,
-        )
-      ).filter((r) => r.prefix === key)
-    : await (async () => {
-        const leaf = leafOf(key, dense);
-        const all = await read<Row & { leaf: string }>(
-          `data/autocomplete_leaf_candidates/${shardOf(leaf, LEAF_SHARDS)}.parquet`,
-        );
-        return rankLeaf(
-          all.filter((r) => r.leaf === leaf),
-          key,
-        );
-      })();
+    ? await read.autocomplete_top_candidates.get<Row>(key)
+    : rankLeaf(await read.autocomplete_leaf_candidates.get<Row>(leafOf(key, dense)), key);
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const prefixed = pick(rows, limit).map((r): Suggestion => {
     const city = r.local_government_code ? cityOf.get(r.local_government_code) : undefined;

@@ -1,7 +1,5 @@
 // 商号の正規化。dbt のマクロ (macros/normalize.sql) と同じ規則にする (索引はそのマクロで作るため)
 
-import shards from "./forward-shards.json";
-
 const LEGAL_FORMS = [
   ["株式会社", "(株)"],
   ["有限会社", "(有)"],
@@ -43,13 +41,6 @@ export const kanaKey = (name: string): string =>
     return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : c;
   }).join("");
 
-/** 文字 bigram (重複を除く)。1 文字の商号はその 1 文字 */
-export const bigrams = (core: string): string[] => {
-  const chars = Array.from(core);
-  if (chars.length <= 1) return chars;
-  return [...new Set(chars.slice(1).map((c, i) => chars[i] + c))];
-};
-
 /** 文字単位の編集距離 */
 export const levenshtein = (a: string, b: string): number => {
   const x = Array.from(a);
@@ -65,17 +56,6 @@ export const levenshtein = (a: string, b: string): number => {
   return prev[y.length];
 };
 
-/**
- * 静的アセットのファイルの番号。文字のコードポイントを先頭から h = (h * 131 + コードポイント) % n で畳んだ値
- * (scripts/build-data.mjs の shardSql)。コードポイントの和にすると、英字の bigram が狭い範囲の番号に集まり、
- * そのファイルが大きくなる
- */
-export const shardOf = (s: string, n: number): number =>
-  Array.from(s).reduce((h, c) => (h * shards.factor + (c.codePointAt(0) ?? 0)) % n, 0);
-
-/** 市区町村の区分。local_government_code を数として n で割った余り (macros/normalize.sql の city_bucket) */
-export const cityBucket = (lgCode: string, n: number): number => (Number(lgCode) || 0) % n;
-
 /** 町字の終わり: 最初の数字か、漢数字の丁目 */
 const TOWN_END = /[0-9]|[一二三四五六七八九十ニ]+丁目/;
 /** 町字の番号の数。素数にする (models/names/mart/company_names.py の TOWN_KEYS と同じ値) */
@@ -83,7 +63,7 @@ const TOWN_KEYS = 65521;
 
 /**
  * 市区町村より後ろの住所の先頭の町字の番号 (models/names/mart/company_names.py の town_of)。大字・字を除き、
- * 仮名を大きい片仮名に揃えてから shardOf で畳む。町字が無ければ null
+ * 仮名を大きい片仮名に揃えてから生成側と同じ町字番号にする。索引の分割関数とは独立させる。町字が無ければ null
  */
 export const townOf = (rest: string): number | null => {
   const s = nfkc(rest).replace(/\s/g, "");
@@ -94,5 +74,8 @@ export const townOf = (rest: string): number | null => {
       return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : c;
     }).join(""),
   );
-  return town === "" ? null : shardOf(town, TOWN_KEYS);
+  if (!town) return null;
+  let h = 0;
+  for (const c of town) h = (h * 131 + c.codePointAt(0)!) % TOWN_KEYS;
+  return h;
 };

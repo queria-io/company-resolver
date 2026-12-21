@@ -3,7 +3,7 @@ import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl";
 
 import { type Company, reverse } from "./reverse";
 import { type Country, type Security, securities } from "./securities";
-import { loadIndex, type StoreAt } from "./source";
+import { loadIndex, type LookupSource, type StoreAt } from "./source";
 
 export type DataEnv = {
   /**
@@ -55,10 +55,10 @@ export type Lookup = {
 /** 逆引きの索引を 1 回だけ開き、法人番号から法人を引く関数を返す */
 export const openLookup = async (
   env: DataEnv,
+  selection: LookupSource,
   onRead?: (bytes: number) => void,
-  waitUntil?: (p: Promise<unknown>) => void,
 ): Promise<Lookup> => {
-  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, waitUntil);
+  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, selection);
   const cache = footers(env.DATA_SOURCE, index.version);
   return {
     version: index.version,

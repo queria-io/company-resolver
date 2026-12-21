@@ -4,7 +4,7 @@
 // - チャンクのメッセージ: 正引きして結果のチャンクを R2 に置き、セグメントのチャンクがそろえば結果のセグメントに連結する
 // 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
 // 結果は結果のセグメントを順に連結して返す
-import { type AssetLog, assetFiles, rowReader } from "./assets";
+import { type AssetLog, type IndexEnv, indexFiles, loadIndex, database } from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
@@ -37,17 +37,23 @@ export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 const MAX_NAME_LENGTH = 200;
 const MAX_ADDRESS_LENGTH = 200;
 
-export type JobEnv = DataEnv & { ASSETS: Fetcher; JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
-export type JobMessage =
+export type JobEnv = DataEnv & IndexEnv & { JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
+export type JobMessage = { generation?: number } & (
   | { kind: "segment"; id: string; segment: number }
-  | { kind: "chunk"; id: string; segment: number; chunk: number };
+  | { kind: "chunk"; id: string; segment: number; chunk: number }
+);
 
 export type Job = {
   id: string;
   created_at: string;
   rows: number;
-  /** 受け付けたときの正引きの索引のバージョン */
+  /** 保存入力は共用し、再実行ごとに出力とメッセージを分ける。未指定は初回。 */
+  generation?: number;
+  pendingDispatch?: string;
+  /** この実行で固定した正引きの索引のバージョン */
   version: string | null;
+  revision?: string;
+  restartRequired?: true;
   /** セグメントごとの行数 */
   segment_rows: number[];
   /** 入力の CSV の見出し */
@@ -72,6 +78,8 @@ const RESULT_COLUMNS = [
   "invoice_status",
 ];
 
+const MAX_RESTARTS = 3;
+const runId = (job: Job) => (job.generation ? `${job.id}/runs/${job.generation}` : job.id);
 const jobKey = (id: string) => `jobs/${id}/job.json`;
 const inputKey = (id: string, segment: number) => `jobs/${id}/input/${segment}.json`;
 /** チャンクの入力。セグメントを展開するときに置く (チャンクの処理がセグメントを丸ごと読まないように) */
@@ -135,6 +143,7 @@ export type CreateOptions = {
   limit?: () => Promise<boolean>;
   /** 正引きの索引のバージョン (応答の source.version) */
   version?: string | null;
+  revision?: string;
 };
 
 /**
@@ -158,7 +167,7 @@ export const createJob = async (
 const readJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
-  { encoding, nameColumn, addressColumn, limit, version = null }: CreateOptions,
+  { encoding, nameColumn, addressColumn, limit, version = null, revision }: CreateOptions,
 ): Promise<Job | JobError> => {
   const invalid = (error: string): JobError => ({ error, status: 400 });
   const id = crypto.randomUUID();
@@ -205,6 +214,7 @@ const readJob = async (
     created_at: new Date().toISOString(),
     rows: count,
     version,
+    revision,
     segment_rows: segmentRows,
     header,
     name_column: nameColumn,
@@ -213,13 +223,7 @@ const readJob = async (
   // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
   try {
-    // sendBatch は 1 回 100 件まで。セグメントは 113 個までなので 2 回までで積める
-    const messages = segmentRows.map((_, segment) => ({
-      body: { kind: "segment" as const, id, segment },
-    }));
-    for (let i = 0; i < messages.length; i += 100) {
-      await env.JOB_QUEUE.sendBatch(messages.slice(i, i + 100));
-    }
+    await enqueueSegments(env, job);
   } catch (e) {
     await env.JOBS.delete(jobKey(id));
     throw e;
@@ -227,21 +231,57 @@ const readJob = async (
   return job;
 };
 
-export const loadJob = async (env: Pick<JobEnv, "JOBS">, id: string): Promise<Job | null> => {
+async function enqueueSegments(env: JobEnv, job: Job) {
+  // sendBatch は 1 回 100 件まで。セグメントは 113 個までなので 2 回までで積める
+  const messages = job.segment_rows.map((_, segment) => ({
+    body: { kind: "segment" as const, id: job.id, generation: job.generation, segment },
+  }));
+  for (let i = 0; i < messages.length; i += 100) {
+    await env.JOB_QUEUE.sendBatch(messages.slice(i, i + 100));
+  }
+}
+
+async function readSnapshot(env: Pick<JobEnv, "JOBS">, id: string) {
   const object = await env.JOBS.get(jobKey(id));
   if (!object) return null;
   const job = (await object.json()) as Job;
   const expired = Date.now() - Date.parse(job.created_at) > RETENTION_DAYS * 86_400_000;
-  return expired ? null : job;
-};
+  return expired ? null : { job, etag: object.etag };
+}
 
-/** prefix の下のオブジェクトのキー */
-const listKeys = async (env: Pick<JobEnv, "JOBS">, prefix: string): Promise<string[]> => {
-  const keys: string[] = [];
+export const loadJob = async (env: Pick<JobEnv, "JOBS">, id: string) =>
+  (await readSnapshot(env, id))?.job ?? null;
+
+type Snapshot = NonNullable<Awaited<ReturnType<typeof readSnapshot>>>;
+type Task = { id: string; generation?: number; segment: number; chunk?: number };
+const taskKey = (t: Task) => [t.generation ?? 0, t.segment, t.chunk ?? "segment"].join("/");
+
+// 版の切替とキュー送信の間で止まったら、起点のメッセージの再配達で送信を完了する。
+async function dispatch(env: JobEnv, { job, etag }: Snapshot) {
+  await enqueueSegments(env, job);
+  await env.JOBS.put(jobKey(job.id), JSON.stringify({ ...job, pendingDispatch: undefined }), {
+    onlyIf: { etagMatches: etag },
+  });
+}
+
+async function activeRun(env: JobEnv, task: Task) {
+  const snapshot = await readSnapshot(env, task.id);
+  if (!snapshot || snapshot.job.restartRequired) return null;
+  const { job } = snapshot;
+  if (job.pendingDispatch === taskKey(task)) {
+    await dispatch(env, snapshot);
+    return null;
+  }
+  return (task.generation ?? 0) === (job.generation ?? 0) ? snapshot : null;
+}
+
+/** prefix の下のオブジェクトとその版 */
+const listObjects = async (env: Pick<JobEnv, "JOBS">, prefix: string): Promise<R2Object[]> => {
+  const keys: R2Object[] = [];
   let cursor: string | undefined;
   do {
-    const page = await env.JOBS.list({ prefix, cursor });
-    keys.push(...page.objects.map((o) => o.key));
+    const page = await env.JOBS.list({ prefix, cursor, include: ["customMetadata"] });
+    keys.push(...page.objects);
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   return keys;
@@ -249,7 +289,7 @@ const listKeys = async (env: Pick<JobEnv, "JOBS">, prefix: string): Promise<stri
 
 export type JobStatus = {
   id: string;
-  status: "running" | "done";
+  status: "running" | "done" | "restart_required";
   rows: number;
   /** 照合を終えた行の数 (セグメントの単位で数える) */
   processed_rows: number;
@@ -258,22 +298,39 @@ export type JobStatus = {
   source: Source;
 };
 
-/** ジョブの結果の出典 */
-export const jobSource = (job: Job): Source =>
-  sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION]);
+// 古い結果や error の行だけのチャンクには版の記録がない。受け付けた版から推測しない。
+function reverseVersionOf(job: Job, parts: { customMetadata?: Record<string, string> }[]) {
+  let version: string | undefined;
+  for (const part of parts) {
+    const used = part.customMetadata?.reverse_version;
+    if (!used) continue;
+    if (used !== job.version) throw Error("job and reverse versions differ");
+    version = used;
+  }
+  return version;
+}
 
 export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<JobStatus> => {
-  const done = (await listKeys(env, resultPrefix(job.id))).map((key) =>
-    Number(key.slice(resultPrefix(job.id).length, -".csv".length)),
+  const results = await listObjects(env, resultPrefix(runId(job)));
+  const reverseVersion = reverseVersionOf(job, results);
+  const done = results.map(({ key }) =>
+    Number(key.slice(resultPrefix(runId(job)).length, -".csv".length)),
   );
   return {
     id: job.id,
-    status: done.length >= job.segment_rows.length ? "done" : "running",
+    status: job.restartRequired
+      ? "restart_required"
+      : done.length >= job.segment_rows.length
+        ? "done"
+        : "running",
     rows: job.rows,
     processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
     expires_at: new Date(Date.parse(job.created_at) + RETENTION_DAYS * 86_400_000).toISOString(),
-    source: jobSource(job),
+    source: {
+      ...sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION]),
+      ...(reverseVersion && { reverse_version: reverseVersion }),
+    },
   };
 };
 
@@ -324,7 +381,7 @@ const sliceChunk = (rows: string[][], chunk: number) =>
 
 /** チャンクの入力の行。展開で置いたチャンクの入力が無ければ null */
 const chunkRows = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number, chunk: number) => {
-  const input = await env.JOBS.get(chunkInputKey(job.id, segment, chunk));
+  const input = await env.JOBS.get(chunkInputKey(runId(job), segment, chunk));
   return input ? ((await input.json()) as string[][]) : null;
 };
 
@@ -333,20 +390,24 @@ const chunkRows = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number, c
  * チャンクのメッセージを積んでから、積んだ印を置く。やり直しても同じものを置き、同じメッセージを積む
  */
 export const expandSegment = async (env: JobEnv, job: Job, segment: number): Promise<void> => {
+  if (job.restartRequired) return;
   const rows = await segmentInput(env, job, segment);
   if (!rows) throw new Error(`missing input ${job.id}/${segment}`);
   const chunks = chunksOf(job, segment);
   await Promise.all(
     Array.from({ length: chunks }, (_, chunk) =>
-      env.JOBS.put(chunkInputKey(job.id, segment, chunk), JSON.stringify(sliceChunk(rows, chunk))),
+      env.JOBS.put(
+        chunkInputKey(runId(job), segment, chunk),
+        JSON.stringify(sliceChunk(rows, chunk)),
+      ),
     ),
   );
   await env.JOB_QUEUE.sendBatch(
     Array.from({ length: chunks }, (_, chunk) => ({
-      body: { kind: "chunk" as const, id: job.id, segment, chunk },
+      body: { kind: "chunk" as const, id: job.id, generation: job.generation, segment, chunk },
     })),
   );
-  await env.JOBS.put(expandedKey(job.id, segment), "");
+  await env.JOBS.put(expandedKey(runId(job), segment), "");
 };
 
 /**
@@ -355,24 +416,76 @@ export const expandSegment = async (env: JobEnv, job: Job, segment: number): Pro
  */
 const completeSegment = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: number) => {
   const chunks = chunksOf(job, segment);
-  if ((await listKeys(env, chunkPrefix(job.id, segment))).length < chunks) return;
+  if ((await listObjects(env, chunkPrefix(runId(job), segment))).length < chunks) return;
   const parts = await Promise.all(
     Array.from({ length: chunks }, async (_, chunk) => {
-      const object = await env.JOBS.get(chunkKey(job.id, segment, chunk));
+      const object = await env.JOBS.get(chunkKey(runId(job), segment, chunk));
       if (!object) throw new Error(`missing chunk ${segment}/${chunk}`);
-      return object.text();
+      return { text: await object.text(), customMetadata: object.customMetadata };
     }),
   );
-  await env.JOBS.put(resultKey(job.id, segment), parts.join(""));
+  const version = reverseVersionOf(job, parts);
+  await env.JOBS.put(resultKey(runId(job), segment), parts.map((p) => p.text).join(""), {
+    customMetadata: version ? { reverse_version: version } : {},
+  });
 };
 
-/** 1 つのチャンクを正引きし、結果のチャンクを R2 に置く。同じチャンクを 2 回処理しても同じ結果を置く */
-export const processChunk = async (
+// 一時的な読取失敗と区別し、別の版で残りだけを処理したり、DLQ で error 行にしない。
+async function restartIfChanged(
   env: JobEnv,
-  { id, segment, chunk }: { id: string; segment: number; chunk: number },
-): Promise<void> => {
-  const job = await loadJob(env, id);
-  if (!job) return;
+  { job, etag }: Snapshot,
+  manifest: Awaited<ReturnType<typeof loadIndex>>,
+  segment: number,
+  chunk?: number,
+) {
+  if (
+    job.version &&
+    job.revision &&
+    job.version === manifest.version &&
+    job.revision === manifest.revision
+  )
+    return false;
+  // 既に処理したメッセージの再配達で、完了済みのジョブを取り消さない。
+  if (await env.JOBS.head(resultKey(runId(job), segment))) return true;
+  if (chunk !== undefined && (await env.JOBS.head(chunkKey(runId(job), segment, chunk)))) {
+    await completeSegment(env, job, segment);
+    return true;
+  }
+  if (!manifest.version || !manifest.revision) throw Error("missing bundled snapshot");
+  const generation = job.generation ?? 0;
+  const next: Job =
+    generation >= MAX_RESTARTS
+      ? { ...job, restartRequired: true, pendingDispatch: undefined }
+      : {
+          ...job,
+          generation: generation + 1,
+          version: manifest.version,
+          revision: manifest.revision,
+          pendingDispatch: taskKey({ id: job.id, generation, segment, chunk }),
+        };
+  const saved = await env.JOBS.put(jobKey(job.id), JSON.stringify(next), {
+    onlyIf: { etagMatches: etag },
+  });
+  if (!saved) {
+    // 送信済みの印だけが変わった場合はこのチャンクを捨てない。
+    const current = await loadJob(env, job.id);
+    if (current && !current.restartRequired && (current.generation ?? 0) === generation)
+      throw Error("retry after dispatch");
+    return true;
+  }
+  if (!next.restartRequired) await dispatch(env, { job: next, etag: saved.etag });
+  return true;
+}
+
+/** 1 つのチャンクを正引きし、結果のチャンクを R2 に置く。同じチャンクを 2 回処理しても同じ結果を置く */
+export const processChunk = async (env: JobEnv, task: Task & { chunk: number }): Promise<void> => {
+  const snapshot = await activeRun(env, task);
+  if (!snapshot) return;
+  const { job } = snapshot;
+  const { id, segment, chunk } = task;
+  const files = indexFiles(env);
+  const manifest = await loadIndex(files);
+  if (await restartIfChanged(env, snapshot, manifest, segment, chunk)) return;
   const rows = await chunkRows(env, job, segment, chunk);
   // 入力が無いときは失敗にする (やり直しを使い切ると dead letter のキューで行を error にする)
   if (!rows) throw new Error(`missing input ${id}/${segment}/${chunk}`);
@@ -388,11 +501,12 @@ export const processChunk = async (
     return ok ? { name, address: address || undefined, limit: 1 } : null;
   });
   const log: AssetLog = { reads: 0, bytes: 0 };
-  const read = rowReader(assetFiles(env.ASSETS), log);
+  const read = await database(files, log, manifest);
   const valid = inputs.flatMap((input) => (input ? [input] : []));
-  const answers = await forwardMany(read, await loadCities(read), valid);
+  const cities = await loadCities(read);
+  const answers = await forwardMany(read, cities, valid);
   // 候補の 1 位の法人を逆引きして、郵便番号・丁目番地等・インボイスを引く
-  const lookup = await openLookup(env);
+  const lookup = await openLookup(env, { version: manifest.version });
   const companies = await Promise.all(
     answers.map((answer) => {
       const top = answer.candidates[0];
@@ -407,7 +521,9 @@ export const processChunk = async (
       ...resultValues(at < 0 ? null : answers[at], at < 0 ? null : companies[at]),
     ]);
   });
-  await env.JOBS.put(chunkKey(id, segment, chunk), lines.join(""));
+  await env.JOBS.put(chunkKey(runId(job), segment, chunk), lines.join(""), {
+    customMetadata: { reverse_version: lookup.version },
+  });
   await completeSegment(env, job, segment);
 };
 
@@ -417,15 +533,26 @@ export const processChunk = async (
  * 積んだあと (ack の前に止まったときなど) は、チャンクのメッセージがそれぞれ結果か error を置くので何もしない
  * (error を置いたあとにチャンクの結果で書き換わり、done のジョブの結果が変わるのを防ぐ)
  */
-export const failMessage = async (
-  env: Pick<JobEnv, "JOBS">,
-  message: JobMessage,
-): Promise<void> => {
-  const job = await loadJob(env, message.id);
-  if (!job) return;
-  if (message.kind === "segment" && (await env.JOBS.head(expandedKey(job.id, message.segment)))) {
+export const failMessage = async (env: JobEnv, message: JobMessage): Promise<void> => {
+  const snapshot = await activeRun(env, message);
+  if (!snapshot) return;
+  const { job } = snapshot;
+  if (
+    message.kind === "segment" &&
+    (await env.JOBS.head(expandedKey(runId(job), message.segment)))
+  ) {
     return;
   }
+  if (
+    await restartIfChanged(
+      env,
+      snapshot,
+      await loadIndex(indexFiles(env)),
+      message.segment,
+      message.kind === "chunk" ? message.chunk : undefined,
+    )
+  )
+    return;
   const chunks =
     message.kind === "chunk"
       ? [message.chunk]
@@ -433,7 +560,7 @@ export const failMessage = async (
   // 入力のセグメントは、error にするチャンクがあるときに 1 回だけ読む (チャンクごとに丸ごと読み直さない)
   let input: Promise<string[][] | null> | undefined;
   for (const chunk of chunks) {
-    const key = chunkKey(job.id, message.segment, chunk);
+    const key = chunkKey(runId(job), message.segment, chunk);
     // 先に正引きを終えたチャンクの結果は残す (チャンクのメッセージも、結果を置いたあとの連結で失敗したときは結果がある)
     if (await env.JOBS.head(key)) continue;
     // チャンクの入力があればそれを読み、無ければセグメントの入力を 1 回だけ読む
@@ -466,8 +593,8 @@ export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv):
       const body = message.body;
       if (batch.queue === DEAD_LETTER_QUEUE) await failMessage(env, body);
       else if (body.kind === "segment") {
-        const job = await loadJob(env, body.id);
-        if (job) await expandSegment(env, job, body.segment);
+        const snapshot = await activeRun(env, body);
+        if (snapshot) await expandSegment(env, snapshot.job, body.segment);
       } else await processChunk(env, body);
       message.ack();
     } catch (e) {
@@ -487,7 +614,7 @@ export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStrea
       if (segment < 0) {
         controller.enqueue(encoder.encode(`\uFEFF${csvLine([...job.header, ...RESULT_COLUMNS])}`));
       } else if (segment < job.segment_rows.length) {
-        const object = await env.JOBS.get(resultKey(job.id, segment));
+        const object = await env.JOBS.get(resultKey(runId(job), segment));
         if (!object) {
           controller.error(new Error(`missing segment ${segment}`));
           return;
