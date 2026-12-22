@@ -1,5 +1,5 @@
 import { search } from "./sdb.generated.ts";
-import type { Target, open } from "static-db-builder";
+import type { open } from "static-db-builder";
 import { createClient, loadManifest, type Manifest } from "static-db-builder/client";
 
 const { destination } = search;
@@ -24,23 +24,9 @@ export const assetFiles =
     return res.arrayBuffer();
   };
 
-export type IndexEnv = { ASSETS: Fetcher; INDEX_BUCKET?: R2Bucket };
+export type IndexEnv = { ASSETS: Fetcher };
 
-export function indexFiles(env: IndexEnv, target: Target = destination): Files {
-  if (target.host === "workers-assets") return assetFiles(env.ASSETS);
-  const bucket = env.INDEX_BUCKET;
-  if (
-    !bucket ||
-    !("version" in target.pin) ||
-    !target.path.split("/").includes(target.pin.version)
-  ) {
-    throw new Error("R2 requires INDEX_BUCKET and a versioned index path");
-  }
-  return async (path) => {
-    const object = await bucket.get(path);
-    return object ? object.arrayBuffer() : null;
-  };
-}
+export const indexFiles = (env: IndexEnv): Files => assetFiles(env.ASSETS);
 
 let cached: Manifest | undefined;
 export async function loadIndex(files: Files): Promise<Manifest> {

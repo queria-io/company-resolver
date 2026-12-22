@@ -79,7 +79,7 @@ dbt が正規化した forward.exact_names を入力にする。SDB が文字 bi
 
 全国版は前回公開した Worker の `/_sdb/data/version.json` と検索で使うファイルだけを取得する。Worker とビルド環境の両方に同じ非公開の `SDB_PUBLISHED_TOKEN` を設定する。既定の接続先は https://company-resolver.queria.io/ 。別環境ではその環境専用のトークンと `SDB_PUBLISHED_ORIGIN` を使う。認証エラーや版の切り替わりはビルド失敗になる。両版とも今回の検索コードで照合するため、データ更新による正当な結果変更も差分になる。
 
-前回の SDB 公開版がない初回だけ `SDB_INITIAL_BUILD=1 pnpm build:data` で候補を作る。初回は候補を検索するが、前回の応答や読取量とは比較できない。初回の設定は永続化しない。
+前回の SDB 公開版がないときと、検索の名前や対象の表を変えて公開版と比較できないときだけ、`SDB_INITIAL_BUILD=1 pnpm build:data` で候補を作る。初回は候補を検索するが、前回の応答や読取量とは比較できない。初回の設定は永続化しない。
 
 - 通常のビルドは 1 回だけ生成する。配布先の上限は全体で 95,000 ファイル、各 25 MiB。全行照合と 2 回生成による再現性の確認は SDB 側のテストと CI で行う。
 - この設定では `check: searchCheck(...)` により、ビルド時に指定の JSONL を使って検索する。`pnpm exec sdb check` で、生成済みの出力に同じ検索を再実行できる。`check` を省略するか `false` にするとビルド時の検索検査は省かれる。fixture 用の `--catalog` は `check: false` で公開先に接続しない。
@@ -149,4 +149,3 @@ pnpm exec cf queues create --queue-name company-resolver-jobs-dlq-stg
 pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs-stg --rules "$RULES"
 ```
 
-R2 から正引き索引を読む場合は、destination.host を r2、pin.version を入力版に固定し、path に版を独立したディレクトリ名として含める。INDEX_BUCKET に同じ配置のバケットを割り当てる。アップロードはビルドに含まれない。

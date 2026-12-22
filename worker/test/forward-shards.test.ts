@@ -8,8 +8,6 @@ import type { Row } from "../src/forward";
 
 import fixtures from "virtual:index-fixture";
 
-import { indexFiles, type IndexEnv } from "../src/assets";
-
 import { LOCAL } from "./local";
 const { destination } = search;
 const tables = plan(search.indexes);
@@ -95,25 +93,6 @@ it("検索に使う行の列が揃っている", () => {
       expect.arrayContaining(Object.keys(required)),
     );
 });
-it("R2 は固定した版のパスとバインディングが必要", async () => {
-  const target = {
-    host: "r2",
-    path: "db/v1",
-    manifest: "meta.json",
-    pin: { version: "v1" },
-  } as const;
-  const env = {
-    INDEX_BUCKET: {
-      get: async (key: string) => (key === "db/v1/meta.json" ? new Response("v1") : null),
-    },
-  } as unknown as IndexEnv;
-  const read = indexFiles(env, target);
-  expect(new TextDecoder().decode((await read("db/v1/meta.json"))!)).toBe("v1");
-  expect(await read("db/v1/missing")).toBeNull();
-  expect(() => indexFiles({} as IndexEnv, target)).toThrow(/INDEX_BUCKET/);
-  expect(() => indexFiles(env, { ...target, path: "db/v2" })).toThrow(/versioned/);
-});
-
 it("比較する2版の目録からそれぞれの完全一致と転置表の分割数を使う", async () => {
   const release = (buckets: number) => {
     const manifest = JSON.parse(new TextDecoder().decode(fixtures["assets/data/version.json"]));

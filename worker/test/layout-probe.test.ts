@@ -71,6 +71,20 @@ it("集計は20要求ごと。版違いと未完了分は含めず、単件と�
     },
   ]);
 });
+it("再利用しない読み手でも、同時に読む同じファイルは1回と数える", async () => {
+  const rows: Summary[] = [];
+  const probe = createProbe(plan, (x) => rows.push(x));
+  const stream = Object.assign(async () => [], { uncached: true as const });
+  for (let i = 0; i < 20; i++) {
+    const { reader, finish } = probe.start({ reads: 0, bytes: 0 }, "single");
+    const db = reader({ ...manifest, revision } as Parameters<typeof open>[0], destination);
+    const get = () => db.get(stream, "exact_names_byText_rare", "private");
+    await Promise.all([get(), get()]);
+    await get();
+    finish();
+  }
+  expect(rows[0]).toMatchObject({ estimatedReads: 40, estimatedBytes: 1000 });
+});
 it("集計先の失敗は検索に返さない", async () => {
   let calls = 0;
   const probe = createProbe(plan, () => {
