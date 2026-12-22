@@ -7,6 +7,8 @@ import { EDINET_ATTRIBUTION, SEC_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 import { normalizeCode } from "../src/securities";
 
+import { LOCAL } from "./local";
+
 beforeAll(async () => {
   await Promise.all(
     Object.entries(fixtures).map(([path, data]) => env.DATA.put(`fixture/${path}`, data)),
@@ -44,7 +46,7 @@ describe("/v1/securities/{code}", () => {
       companies: [{ id: "1000000000004", name: "クエリア商事株式会社", exchange: null }],
       source: {
         dataset: "queria/company_resolver",
-        version: "local",
+        version: LOCAL,
         attribution: EDINET_ATTRIBUTION,
       },
     });
@@ -64,7 +66,7 @@ describe("/v1/securities/{code}", () => {
       companies: [{ id: "0001067983", name: "BERKSHIRE HATHAWAY INC", exchange: "NYSE" }],
       source: {
         dataset: "queria/company_resolver",
-        version: "local",
+        version: LOCAL,
         attribution: SEC_ATTRIBUTION,
       },
     });

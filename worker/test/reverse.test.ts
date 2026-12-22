@@ -6,6 +6,8 @@ import fixtures from "virtual:index-fixture";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 
+import { LOCAL } from "./local";
+
 beforeAll(async () => {
   await Promise.all(
     Object.entries(fixtures).map(([path, data]) => env.DATA.put(`fixture/${path}`, data)),
@@ -65,8 +67,8 @@ describe("/v1/reverse", () => {
       },
       source: {
         dataset: "queria/company_resolver",
-        version: "local",
-        reverse_version: "local",
+        version: LOCAL,
+        reverse_version: LOCAL,
         attribution: `${HOUJIN_ATTRIBUTION} / ${INVOICE_ATTRIBUTION}`,
       },
     });

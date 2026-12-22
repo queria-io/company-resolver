@@ -17,6 +17,8 @@ import {
   processChunk,
 } from "../src/jobs";
 
+import { LOCAL } from "./local";
+
 const post = (csv: string, query = "") =>
   app.request(`/v1/jobs${query}`, { method: "POST", body: csv }, env);
 
@@ -70,7 +72,7 @@ describe("/v1/jobs", () => {
       const { id } = (await (await post(csv)).json()) as JobStatus;
       const job = await loadJob(env, id);
       if (!job) throw Error("missing job");
-      expect(job.version).toBe("local");
+      expect(job.version).toBe(LOCAL);
       expect(job.revision).toBeTruthy();
       await expandSegment(env, job, 0);
       await processChunk(env, { id, segment: 0, chunk: 0 });
@@ -96,7 +98,7 @@ describe("/v1/jobs", () => {
       expect(await status(id)).toMatchObject({
         status: "done",
         processed_rows: CHUNK_ROWS + 1,
-        source: { version: "local", reverse_version: "local" },
+        source: { version: LOCAL, reverse_version: LOCAL },
       });
       const text = await (await app.request(`/v1/jobs/${id}/result`, {}, env)).text();
       expect(text).not.toContain("obsolete");
@@ -183,7 +185,7 @@ describe("/v1/jobs", () => {
     await env.DATA.put(root + "tables/" + path, fixtures[path]);
     await env.DATA.put(root + "fdl.json", JSON.stringify({ fdl: "0.1", data_dir: "tables/" }));
     await env.DATA.put(root + "refs/heads/main", "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c\n");
-    for (const id of ["local", "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c"]) {
+    for (const id of [LOCAL, "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c"]) {
       const dir = root + "versions/" + id + "/";
       await env.DATA.put(dir + "version.json", JSON.stringify({ fdl: "0.1", id }));
       await env.DATA.put(
@@ -197,7 +199,7 @@ describe("/v1/jobs", () => {
     }
     const reverse = () => app.request("/v1/reverse?legal_entity_number=1000000000001", {}, pinned);
     expect(await (await reverse()).json()).toMatchObject({
-      source: { version: "local", reverse_version: "local" },
+      source: { version: LOCAL, reverse_version: LOCAL },
     });
     const start = async () => {
       const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
@@ -208,10 +210,10 @@ describe("/v1/jobs", () => {
     };
     const first = await start();
     await processChunk(pinned, first);
-    expect((await status(first.id)).source.reverse_version).toBe("local");
-    await env.DATA.delete(root + "versions/local/version.json");
+    expect((await status(first.id)).source.reverse_version).toBe(LOCAL);
+    await env.DATA.delete(root + `versions/${LOCAL}/version.json`);
     expect((await reverse()).status).toBeGreaterThanOrEqual(500);
-    await env.DATA.put(root + "versions/local/expired.json", "{}");
+    await env.DATA.put(root + `versions/${LOCAL}/expired.json`, "{}");
     expect((await reverse()).status).toBeGreaterThanOrEqual(500);
     const next = await start();
     await expect(processChunk(pinned, next)).rejects.toThrow("past retention or withdrawn");
@@ -228,14 +230,14 @@ describe("/v1/jobs", () => {
       rows: 3,
       processed_rows: 3,
       source: {
-        version: "local",
-        reverse_version: "local",
+        version: LOCAL,
+        reverse_version: LOCAL,
         attribution: `${HOUJIN_ATTRIBUTION} / ${INVOICE_ATTRIBUTION}`,
       },
     });
     const res = await app.request(`/v1/jobs/${job.id}/result`, {}, env);
     expect(res.status).toBe(200);
-    expect(res.headers.get("X-Reverse-Data-Version")).toBe("local");
+    expect(res.headers.get("X-Reverse-Data-Version")).toBe(LOCAL);
     const text = await res.text();
     expect(text.split("\r\n")).toEqual([
       "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status",

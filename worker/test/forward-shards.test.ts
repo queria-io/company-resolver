@@ -9,6 +9,8 @@ import type { Row } from "../src/forward";
 import fixtures from "virtual:index-fixture";
 
 import { indexFiles, type IndexEnv } from "../src/assets";
+
+import { LOCAL } from "./local";
 const tables = plan(config.indexes, config.auxiliary);
 
 it("正引きの各行から求めた分割先が、ビルド済みのファイル名と一致する", async () => {
@@ -36,7 +38,7 @@ it("正引きの各行から求めた分割先が、ビルド済みのファイ�
 
 it("不正な分割数と欠落した必須表を拒否する", () => {
   const manifest = JSON.parse(new TextDecoder().decode(fixtures["assets/data/version.json"]));
-  expect(verifyLayout(tables, manifest, destination)).toBe("local");
+  expect(verifyLayout(tables, manifest, destination)).toBe(LOCAL);
   manifest.tables.byName.buckets = 0;
   expect(() => verifyLayout(tables, manifest, destination)).toThrow("invalid partition count");
   delete manifest.tables.byName;

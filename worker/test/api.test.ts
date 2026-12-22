@@ -5,6 +5,8 @@ import { EDINET_ATTRIBUTION, HOUJIN_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 import { openapi } from "../src/openapi";
 
+import { LOCAL } from "./local";
+
 describe("API の共通の決めごと", () => {
   it("正引き・batch・候補の検索の応答に出典を付ける", async () => {
     const cases = [
@@ -17,7 +19,7 @@ describe("API の共通の決めごと", () => {
       const body = (await (await app.request(url, {}, env)).json()) as { source: unknown };
       expect(body.source).toEqual({
         dataset: "queria/company_resolver",
-        version: "local",
+        version: LOCAL,
         attribution,
       });
     }

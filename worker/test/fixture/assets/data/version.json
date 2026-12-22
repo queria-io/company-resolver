@@ -1,7 +1,7 @@
 {
   "sdb": 4,
   "filtered": { "byText_rare": {} },
-  "version": "local",
+  "version": "019a3c4e-0000-7000-8000-000000000000",
   "tables": {
     "autocomplete_dense_prefixes": { "kind": "plain", "path": "data/autocomplete_dense_prefixes" },
     "autocomplete_top_candidates": {

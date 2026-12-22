@@ -8,7 +8,7 @@ const [arg, catalog, outDir] = process.argv.slice(2);
 // --catalog builds an isolated local fixture. Never fall back to the public output.
 if (arg === "--catalog") {
   if (!catalog || !outDir) throw Error("expected --catalog <input> <output>");
-  config.source = { catalog, version: "local" };
+  config.source = { catalog, version: "019a3c4e-0000-7000-8000-000000000000" };
   config.outDir = outDir;
   config.check = false;
 } else if (arg) {

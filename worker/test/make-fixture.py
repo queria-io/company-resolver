@@ -235,7 +235,7 @@ def write_manifest(con: duckdb.DuckDBPyConnection) -> None:
         rows = con.execute(f"SELECT data_file FROM ducklake_list_files('c', '{table}', schema => 'reverse')").fetchall()
         return sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
 
-    manifest = {"version": "local", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
+    manifest = {"version": "019a3c4e-0000-7000-8000-000000000000", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
     (FIXTURE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
