@@ -17,11 +17,12 @@
     "fix": "oxlint --fix && oxfmt ."
   },
   "dependencies": {
-    "@queria-io/api-kit": "workspace:*",
-    "@queria-io/fdl": "^0.22.1",
+    "@hono/zod-openapi": "^1.6.3",
+    "@queria-io/fdl": "^0.32.0",
     "hono": "^4.13.14",
     "hyparquet": "^1.32.0",
-    "static-db-builder": "file:./vendor/static-db-builder"
+    "static-db-builder": "file:./vendor/static-db-builder",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",

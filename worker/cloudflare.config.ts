@@ -150,7 +150,7 @@ export default defineConfig(({ mode }) => {
             JOBS: bindings.r2({ name: "queria-company-resolver-jobs" }),
             JOB_QUEUE: jobs.binding,
             GATEWAY,
-            // API キーの照合と回数の上限 (@queria-io/api-kit)。queria.io の queria-api-keys
+            // API キーの照合と回数の上限 (src/api/keys.ts)。queria.io の queria-api-keys
             KEYS: bindings.worker({ worker: "queria-api-keys" }),
             ...rateLimits("3002", "3003"),
           },

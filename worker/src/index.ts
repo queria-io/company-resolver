@@ -1,17 +1,11 @@
 import { publishedFile } from "./published";
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
-import {
-  type ApiBindings,
-  apiApp,
-  ApiError,
-  errorResponse,
-  fail,
-  tierOf,
-} from "@queria-io/api-kit";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
+import { type ApiBindings, apiApp, fail, tierOf } from "./api/app";
+import { ApiError, errorResponse } from "./api/errors";
 import plan from "./layout-plan.json";
 import { createProbe, type Plan, type Summary } from "./layout-probe";
 import { type AssetLog, indexFiles, loadIndex, database } from "./assets";
