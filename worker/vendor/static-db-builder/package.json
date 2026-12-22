@@ -1,7 +1,6 @@
 {
   "name": "static-db-builder",
   "version": "0.5.0-alpha.0",
-  "private": true,
   "description": "Build and verify partitioned Parquet lookup indexes",
   "bin": {
     "sdb": "dist/cli.js"
@@ -73,5 +72,6 @@
     "playwright-core": {
       "optional": true
     }
-  }
+  },
+  "license": "MIT"
 }
