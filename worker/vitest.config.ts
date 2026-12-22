@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig, type Plugin } from "vitest/config";
 
 const FIXTURE_DIR = join(import.meta.dirname, "test/fixture");
@@ -30,11 +30,13 @@ const indexFixture: Plugin = {
 };
 
 export default defineConfig({
+  resolve: { alias: { "./search-limits": join(import.meta.dirname, "test/search-limits.ts") } },
   test: { exclude: ["bench/**", "node_modules/**"] },
   plugins: [
     indexFixture,
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      // cloudflare.config.ts を mode test で読む (本番と同じ互換日付とバインディング)
+      config: true,
       // 逆引きの索引は test/fixture/ (test/make-fixture.py) を R2 の fixture/ に置いて読む
       // 正引きの索引は test/fixture/assets/ を静的アセットとして読む
       miniflare: {

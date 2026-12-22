@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import { app } from "../src/index";
 
 type Body = {
-  candidates: { corporate_number: string; name: string; city: string | null; evidence: object }[];
+  candidates: {
+    legal_entity_number: string;
+    name: string;
+    city: string | null;
+    evidence: object;
+  }[];
 };
 
 /** 前方一致した候補 (正引きで埋めた候補を除く) の商号 */
@@ -32,12 +37,12 @@ describe("/v1/autocomplete", () => {
       "株式会社クエリア",
     ]);
     expect(body.candidates[2]).toMatchObject({
-      corporate_number: "1000000000001",
+      legal_entity_number: "1000000000001",
       furigana: "クエリア",
       street_number: "1-1",
       prefecture: "東京都",
       city: "千代田区",
-      lg_code: "131016",
+      local_government_code: "131016",
       evidence: { name: "prefix" },
     });
   });
@@ -60,7 +65,7 @@ describe("/v1/autocomplete", () => {
   it("外国法人の提出者は資本金の単位が違うことがあるので、提出者として並べない", async () => {
     const { body } = await suggest("クエ");
     // 1000000000002 (府中市の株式会社クエリア) は外国法人の行にだけある
-    expect(body.candidates.findIndex((c) => c.corporate_number === "1000000000002")).toBe(3);
+    expect(body.candidates.findIndex((c) => c.legal_entity_number === "1000000000002")).toBe(3);
   });
 
   it("法人の多くない接頭辞は、その接頭辞の行から前方一致する法人を、EDINET の提出者を先に返す", async () => {

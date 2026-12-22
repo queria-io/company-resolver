@@ -1,5 +1,5 @@
 {
-  "version": "local",
+  "version": "019a3c4e-0000-7000-8000-000000000000",
   "tables": {
     "reverse.companies": [
       "reverse/companies__dbt_tmp/shard=001/ducklake-01a25a1c-71b8-7f43-acea-0e90b3f57874.parquet",

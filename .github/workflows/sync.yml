@@ -26,7 +26,7 @@ jobs:
     secrets:
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
-  # 正引きの索引は Worker の静的アセットに入る (worker/scripts/build-data.mjs)。Sync で main が進んだら、
+  # 正引きの索引は Worker の静的アセットに入る (sdb build)。Sync で main が進んだら、
   # Workers Builds の deploy hook で Worker をビルドし直してデプロイする
   deploy:
     needs: sync

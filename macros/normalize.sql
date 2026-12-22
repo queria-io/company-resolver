@@ -28,15 +28,3 @@ translate({{ core_name(s) }},
   'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ',
   'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ')
 {%- endmacro %}
-
--- 文字 bigram (重複を除く)。1 文字の商号はその 1 文字
-{% macro bigrams(s) -%}
-CASE WHEN length({{ s }}) <= 1 THEN [{{ s }}]
-     ELSE list_distinct([substr({{ s }}, i, 2) FOR i IN range(1, length({{ s }}))]) END
-{%- endmacro %}
-
-
--- 市区町村の区分: local_government_code を数として n で割った余り (worker/src/normalize.ts の cityBucket)。local_government_code が無ければ 0
-{% macro city_bucket(local_government_code, n) -%}
-CAST(coalesce(TRY_CAST({{ local_government_code }} AS BIGINT), 0) % {{ n }} AS INTEGER)
-{%- endmacro %}

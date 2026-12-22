@@ -3,16 +3,12 @@
 // そうでなければその接頭辞の行 (autocomplete_leaf_candidates) を 1 つのファイルから読んで並べる。
 // 前方一致する法人が limit に足りなければ、正引きの近い商号の候補 (誤字・途中の一致・旧商号) で埋める
 // (候補を出すことを、出した候補の正しさより優先する)
-import { type RowReader } from "./assets";
+import { type Client } from "./assets";
 import { type City, forward } from "./forward";
-import { kanaKey, shardOf } from "./normalize";
+import { kanaKey } from "./normalize";
 
 /** 返す候補の数の上限。dbt_project.yml の autocomplete_top と同じ値 */
 export const MAX_LIMIT = 20;
-/** 索引のファイルの分け方。scripts/build-data.mjs の TABLES と同じ値にする */
-const TOP_SHARDS = 1024;
-const LEAF_SHARDS = 8192;
-
 type Kind = "name" | "furigana";
 type Row = {
   key: string;
@@ -27,7 +23,7 @@ type Row = {
 };
 
 export type Suggestion = {
-  corporate_number: string;
+  legal_entity_number: string;
   name: string;
   /** 正引きで埋めた候補は null */
   furigana: string | null;
@@ -35,7 +31,7 @@ export type Suggestion = {
   city: string | null;
   /** 正引きで埋めた候補は null */
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   /** 旧商号と照合した候補の、その旧商号 (正引きで埋めた候補だけ) */
   former_name?: string;
   /**
@@ -52,9 +48,9 @@ let cachedDense: Set<string> | null = null;
  * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
  * 決着しない)。失敗したときは覚えない (次の問い合わせで読み直す)
  */
-const loadDense = async (read: RowReader): Promise<Set<string>> => {
+const loadDense = async (read: Client): Promise<Set<string>> => {
   if (cachedDense) return cachedDense;
-  const rows = await read<{ prefix: string }>("data/autocomplete_dense_prefixes.parquet");
+  const rows = await read.autocomplete_dense_prefixes.all();
   cachedDense = new Set(rows.map((r) => r.prefix));
   return cachedDense;
 };
@@ -100,7 +96,7 @@ const leafOf = (key: string, dense: ReadonlySet<string>): string => {
 };
 
 export const autocomplete = async (
-  read: RowReader,
+  read: Client,
   cities: readonly City[],
   name: string,
   limit: number,
@@ -109,49 +105,36 @@ export const autocomplete = async (
   if (key === "") return [];
   const dense = await loadDense(read);
   const rows = dense.has(key)
-    ? (
-        await read<Row & { prefix: string }>(
-          `data/autocomplete_top_candidates/${shardOf(key, TOP_SHARDS)}.parquet`,
-        )
-      ).filter((r) => r.prefix === key)
-    : await (async () => {
-        const leaf = leafOf(key, dense);
-        const all = await read<Row & { leaf: string }>(
-          `data/autocomplete_leaf_candidates/${shardOf(leaf, LEAF_SHARDS)}.parquet`,
-        );
-        return rankLeaf(
-          all.filter((r) => r.leaf === leaf),
-          key,
-        );
-      })();
+    ? await read.autocomplete_top_candidates.get<Row>(key)
+    : rankLeaf(await read.autocomplete_leaf_candidates.get<Row>(leafOf(key, dense)), key);
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const prefixed = pick(rows, limit).map((r): Suggestion => {
     const city = r.local_government_code ? cityOf.get(r.local_government_code) : undefined;
     const match = r.key === key ? "exact" : "prefix";
     return {
-      corporate_number: r.legal_entity_number,
+      legal_entity_number: r.legal_entity_number,
       name: r.name,
       furigana: r.furigana ?? null,
       prefecture: city?.prefecture ?? null,
       city: city?.city_and_county ?? null,
       street_number: r.street_number ?? null,
-      lg_code: r.local_government_code ?? null,
+      local_government_code: r.local_government_code ?? null,
       evidence: r.kind === "name" ? { name: match } : { furigana: match },
     };
   });
   if (prefixed.length >= limit) return prefixed;
-  const seen = new Set(prefixed.map((s) => s.corporate_number));
+  const seen = new Set(prefixed.map((s) => s.legal_entity_number));
   const { candidates } = await forward(read, cities, { name, limit });
   const filled = candidates
-    .filter((c) => !seen.has(c.corporate_number))
+    .filter((c) => !seen.has(c.legal_entity_number))
     .map((c): Suggestion => ({
-      corporate_number: c.corporate_number,
+      legal_entity_number: c.legal_entity_number,
       name: c.name,
       furigana: null,
       prefecture: c.prefecture,
       city: c.city,
       street_number: null,
-      lg_code: c.lg_code,
+      local_government_code: c.local_government_code,
       ...(c.former_name ? { former_name: c.former_name } : {}),
       evidence: { name: c.evidence.name },
     }));

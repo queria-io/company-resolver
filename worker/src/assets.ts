@@ -1,13 +1,16 @@
-// 正引きの索引を、Worker と一緒にデプロイした静的アセット (scripts/build-data.mjs が public/data/ に置く) から読む。
-// 静的アセットは丸ごとしか読めないので、索引は 1 件の検索で読むファイルが小さくなるように分けてある (dbt_project.yml)
-import { compressors } from "@queria-io/fdl";
-import { parquetReadObjects } from "hyparquet";
+import { destination, config } from "./search-spec.ts";
+import type { Target, open } from "static-db-builder";
+import { createClient, loadManifest, type Manifest } from "static-db-builder/client";
 
 /** パスのファイルの中身。無ければ null */
 export type Files = (path: string) => Promise<ArrayBuffer | null>;
 
 /** 1 回の呼び出しで読んだファイルの数と量 */
-export type AssetLog = { reads: number; bytes: number };
+export type AssetLog = {
+  reads: number;
+  bytes: number;
+  measured?: { reads: number; bytes: number };
+};
 
 /** 静的アセットのバインディングから読む */
 export const assetFiles =
@@ -19,44 +22,57 @@ export const assetFiles =
     return res.arrayBuffer();
   };
 
-/**
- * Parquet のファイルを丸ごと読んで行にする。keep のファイルは、同じ呼び出しの中で 2 回読まないよう覚える
- * (まとめて照合するときに、同じファイルを引く問い合わせが重なるため)。大きくなりうるファイル (bigram の索引) は
- * 覚えずに読み捨て、呼び出しの中でメモリが積み上がらないようにする
- */
-export const rowReader = (files: Files, log: AssetLog) => {
-  const kept = new Map<string, Promise<unknown[]>>();
-  const load = (path: string) =>
-    files(path).then(async (file) => {
-      if (!file) return [];
-      log.reads += 1;
-      log.bytes += file.byteLength;
-      return parquetReadObjects({ file, compressors });
-    });
-  return <T>(path: string, keep = true): Promise<T[]> => {
-    if (!keep) return load(path) as Promise<T[]>;
-    let rows = kept.get(path);
-    if (!rows) {
-      rows = load(path);
-      kept.set(path, rows);
-    }
-    return rows as Promise<T[]>;
+export type IndexEnv = { ASSETS: Fetcher; INDEX_BUCKET?: R2Bucket };
+
+export function indexFiles(env: IndexEnv, target: Target = destination): Files {
+  if (target.host === "workers-assets") return assetFiles(env.ASSETS);
+  const bucket = env.INDEX_BUCKET;
+  if (
+    !bucket ||
+    !("version" in target.pin) ||
+    !target.path.split("/").includes(target.pin.version)
+  ) {
+    throw new Error("R2 requires INDEX_BUCKET and a versioned index path");
+  }
+  return async (path) => {
+    const object = await bucket.get(path);
+    return object ? object.arrayBuffer() : null;
   };
-};
-export type RowReader = ReturnType<typeof rowReader>;
+}
 
-let cachedVersion: { version: string | null } | null = null;
-
-/**
- * デプロイした索引のバージョン (scripts/build-data.mjs が data/version.json に書く)。isolate の中で 1 回だけ読む。
- * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)
- */
-export const loadVersion = async (files: Files): Promise<string | null> => {
-  if (cachedVersion) return cachedVersion.version;
-  const b = await files("data/version.json");
-  const version = b
-    ? (JSON.parse(new TextDecoder().decode(b)) as { version: string }).version
-    : null;
-  cachedVersion = { version };
-  return version;
-};
+let cached: Manifest | undefined;
+export async function loadIndex(files: Files): Promise<Manifest> {
+  if (cached) return cached;
+  return loadManifest(destination, files);
+}
+export async function database(
+  files: Files,
+  log: AssetLog,
+  manifest?: Manifest,
+  reader?: typeof open,
+) {
+  manifest ??= await loadIndex(files);
+  const client = await createClient(
+    { ...config, reader },
+    {
+      files,
+      manifest,
+      onRead(path, n) {
+        log.reads++;
+        log.bytes += n;
+        if (
+          log.measured &&
+          ["byName", "byText_terms", "byText_rare"].some((name) =>
+            path.startsWith(manifest.tables[name].path + "/"),
+          )
+        ) {
+          log.measured.reads++;
+          log.measured.bytes += n;
+        }
+      },
+    },
+  );
+  cached = manifest;
+  return client;
+}
+export type Client = Awaited<ReturnType<typeof database>>;
