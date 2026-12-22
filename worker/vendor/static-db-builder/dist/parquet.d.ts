@@ -6,6 +6,17 @@ import type { Read, open } from "./planner/reader.js";
 export { exact } from "./exact.js";
 export { fullText } from "./full-text.js";
 export { prefix } from "./prefix.js";
+/** Every row of the table, as a search inside parquet(). */
+export declare function allRows<S extends LogicalSchema>(table: Table<S>, options?: {
+    order?: readonly string[];
+}): {
+    logical: S;
+    prepare: (name: string, { rows }: PrepareContext) => {
+        [x: string]: string;
+    };
+    tables: (name: string) => Record<string, Access>;
+    bind: (db: ReturnType<typeof open>, name: string, read: Read) => () => Promise<Row<S>[]>;
+};
 type Declaration = Binding & BuildIndex & {
     logical?: LogicalSchema;
 };
@@ -14,7 +25,11 @@ type Bound<I extends Record<string, Declaration>, S extends LogicalSchema> = key
 } : {
     [K in keyof I]: ReturnType<I[K]["bind"]>;
 };
-export declare function parquet<S extends LogicalSchema, I extends Record<string, Declaration> = {}>(table: Table<S>, indexes?: I): {
+export declare function parquet<S extends LogicalSchema, I extends Record<string, Declaration> = {}>(table: Table<S>, indexes?: I, 
+/** Prefix for file names, so that two tables can use the same search name. */
+{ namespace }?: {
+    namespace?: string;
+}): {
     logical: S;
     indexes: I;
     openTables: typeof openTables;

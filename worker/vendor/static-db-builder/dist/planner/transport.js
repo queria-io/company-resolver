@@ -138,13 +138,23 @@ export async function connect(destination, io, sorted, names) {
     }
     else {
         const cache = new Map();
-        stream = async (path) => {
+        const load = async (path) => {
             const file = await io.files(path);
             if (!file)
                 return [];
             io.onRead?.(path, file.byteLength);
             const name = tableOf(destination, path);
             return decodeRows(await decodeFile(manifest, name, file), manifest.logical?.[name], name);
+        };
+        // Searches running together often need the same file. Share the read, not the memory.
+        const active = new Map();
+        stream = (path) => {
+            let pending = active.get(path);
+            if (!pending) {
+                pending = load(path).finally(() => active.delete(path));
+                active.set(path, pending);
+            }
+            return pending;
         };
         stream.uncached = true;
         read = (path) => {

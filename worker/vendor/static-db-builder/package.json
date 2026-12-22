@@ -2,7 +2,13 @@
   "name": "static-db-builder",
   "version": "0.5.0-alpha.0",
   "description": "Build and verify partitioned Parquet lookup indexes",
+  "homepage": "https://github.com/queria-io/static-db-builder#readme",
+  "bugs": "https://github.com/queria-io/static-db-builder/issues",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/queria-io/static-db-builder.git"
+  },
   "bin": {
     "sdb": "dist/cli.js"
   },
@@ -39,6 +45,7 @@
   },
   "exports": {
     ".": "./dist/search.js",
+    "./config": "./dist/config.js",
     "./client": "./dist/client.js",
     "./reader": "./dist/planner/reader.js",
     "./build": "./dist/build.js",
@@ -50,20 +57,31 @@
     "./pagefind": "./dist/pagefind.js",
     "./benchmark": "./dist/benchmark.js"
   },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext test/client-types.mts test/articles-inference.mts && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm test"
+  },
   "dependencies": {
+    "@duckdb/node-api": "2.0.0-r.1",
     "fzstd": "^0.1.1",
     "hyparquet": "^1.32.0"
   },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "esbuild": "0.27.2",
+    "pagefind": "1.6.0",
+    "playwright-core": "1.57.0",
+    "typescript": "5.9.3"
+  },
   "peerDependencies": {
-    "@duckdb/node-api": "2.0.0-r.1",
     "esbuild": "^0.27.2",
     "pagefind": "^1.6.0",
     "playwright-core": "^1.57.0"
   },
   "peerDependenciesMeta": {
-    "@duckdb/node-api": {
-      "optional": true
-    },
     "pagefind": {
       "optional": true
     },

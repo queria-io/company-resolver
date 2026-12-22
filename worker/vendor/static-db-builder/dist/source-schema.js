@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { identifier } from "./planner/layout.js";
 const kinds = {
     VARCHAR: "text",
@@ -29,7 +28,7 @@ export async function describe(db, relation) {
         field: column(String(type), nullable !== "NO"),
     }));
 }
-function expression(field, imports) {
+export function expression(field, imports) {
     imports?.add(field.kind);
     const inner = field.kind === "list" ? expression(field.element, imports) : "";
     const code = field.kind + "(" + inner + ")";
@@ -37,34 +36,6 @@ function expression(field, imports) {
         return code;
     imports?.add("nullable");
     return "nullable(" + code + ")";
-}
-export async function writeDeclaration(db, relation) {
-    const imports = new Set(["table"]);
-    const lines = (await describe(db, relation)).map(({ name, type, field }) => {
-        if (!field || name === "__proto__")
-            throw Error("Unsupported column " +
-                name +
-                " (" +
-                type +
-                "). Rename or cast it in the source before sdb pull.");
-        return "  " + identifier(name) + ": " + expression(field, imports) + ",";
-    });
-    const code = [
-        "import { " + [...imports].sort().join(", ") + ' } from "static-db-builder";',
-        "",
-        "export const columns = table({",
-        ...lines,
-        "});",
-        "",
-    ].join("\n");
-    try {
-        await writeFile("sdb.schema.ts", code, { flag: "wx" });
-    }
-    catch (error) {
-        if (error.code === "EEXIST")
-            throw Error("sdb.schema.ts already exists. Edit your declaration directly.");
-        throw error;
-    }
 }
 // DuckDB reports all Parquet columns as nullable. Check the actual values in
 // one aggregate; list items may be nullable independently of the list itself.

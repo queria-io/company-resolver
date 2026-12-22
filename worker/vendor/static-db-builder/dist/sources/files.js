@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { identifier } from "../planner/layout.js";
-import { describe } from "../pull.js";
+import { describe } from "../source-schema.js";
 // Reject implicit casts between files. DuckDB carries the full logical types,
 // including nested values, through the build without a JS type mapping.
 async function parquetSource(db, files) {
@@ -108,9 +108,14 @@ function local(input, format, options) {
                     }
                     const list = await parquetSource(db, files.map((f) => f.path));
                     const relation = `read_parquet(${list}, hive_partitioning=false)`;
+                    const schema = await describe(db, relation);
+                    const untyped = schema
+                        .map((c) => c.name)
+                        .filter((c) => !Object.hasOwn(options.types ?? {}, c));
                     tables[name] = {
                         relation,
-                        schema: await describe(db, relation),
+                        schema,
+                        ...(format === "csv" && { untyped }),
                         reusableFiles: files,
                         bytes: files.reduce((sum, f) => sum + f.bytes, 0),
                     };

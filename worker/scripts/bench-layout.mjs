@@ -12,7 +12,7 @@ if (!plan || !["single", "batch", "duplicate"].includes(mode))
   throw Error("Expected dataDir auxDir plan.json|- [single|batch|duplicate]");
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 const manifest = json(join(root, "version.json"));
-const aux = ["cities", "public_bodies"];
+const aux = ["cities_all", "public_bodies_all"];
 for (const name of aux) {
   manifest.tables[name] ??= { kind: "plain", path: "data/" + name };
 }

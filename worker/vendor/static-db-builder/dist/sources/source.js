@@ -1,5 +1,5 @@
 import { identifier } from "../planner/layout.js";
-import { describe } from "../pull.js";
+import { describe } from "../source-schema.js";
 import { legacyFiles } from "./files.js";
 export function catalogSource(input) {
     return {

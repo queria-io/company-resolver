@@ -2,6 +2,13 @@ import { type Target } from "./target.js";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import type { Tables } from "./search.js";
 import { type WritePlanner } from "./planner/write.js";
+type Summary = {
+    fileBudget: {
+        limit: number;
+        used: number;
+        constrained: object;
+    };
+};
 export declare function build(db: DuckDBConnection, tables: Tables, schema: string, root: string, version: string, created_at: string | null, options: {
     destination: Target;
     assets?: Record<string, import("./engine.js").AssetEngine>;
@@ -15,6 +22,8 @@ export declare function build(db: DuckDBConnection, tables: Tables, schema: stri
     columns?: Record<string, readonly (readonly string[])[]>;
     replay?: (directory: string, unlimited: boolean) => Promise<import("./check.js").Sample[]>;
     beforeSwitch?: (directory: string) => Promise<void>;
+    /** Receives the audit summary instead of the log. */
+    report?: (summary: Summary) => void;
 }): Promise<{
     target: {
         range: boolean;
@@ -84,3 +93,4 @@ export declare function build(db: DuckDBConnection, tables: Tables, schema: stri
     count: number;
     bytes: number;
 }>;
+export {};

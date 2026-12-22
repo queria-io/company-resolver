@@ -9,10 +9,9 @@ import { kanaKey } from "./normalize";
 
 /** 返す候補の数の上限。dbt_project.yml の autocomplete_top と同じ値 */
 export const MAX_LIMIT = 20;
-type Kind = "name" | "furigana";
 type Row = {
   key: string;
-  kind: Kind;
+  kind: string;
   legal_entity_number: string;
   /** EDINET の提出者の資本金。提出者でない法人は null (列の無い前の索引では undefined) */
   edinet_capital: number | null;
@@ -105,8 +104,8 @@ export const autocomplete = async (
   if (key === "") return [];
   const dense = await loadDense(read);
   const rows = dense.has(key)
-    ? await read.autocomplete_top_candidates.get<Row>(key)
-    : rankLeaf(await read.autocomplete_leaf_candidates.get<Row>(leafOf(key, dense)), key);
+    ? await read.autocomplete_top_candidates.byPrefix(key)
+    : rankLeaf(await read.autocomplete_leaf_candidates.byLeaf(leafOf(key, dense)), key);
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const prefixed = pick(rows, limit).map((r): Suggestion => {
     const city = r.local_government_code ? cityOf.get(r.local_government_code) : undefined;

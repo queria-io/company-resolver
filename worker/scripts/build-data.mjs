@@ -1,5 +1,5 @@
 import "tsx/esm";
-import { build, fdl } from "static-db-builder/build";
+import { buildProject, fdl } from "static-db-builder/build";
 
 const { default: settings } = await import("../sdb.config.ts");
 const config = { ...settings };
@@ -17,5 +17,5 @@ if (arg === "--catalog") {
   });
 }
 
-const { count, bytes } = await build(config);
+const { count, bytes } = await buildProject(config);
 console.log(`${count} files, ${(bytes / 2 ** 20).toFixed(0)} MiB`);

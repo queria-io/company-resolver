@@ -5,5 +5,5 @@ export declare function describe(db: DuckDBConnection, relation: string): Promis
     type: string;
     field: LogicalColumn | undefined;
 }[]>;
-export declare function writeDeclaration(db: DuckDBConnection, relation: string): Promise<void>;
+export declare function expression(field: LogicalColumn, imports?: Set<string>): string;
 export declare function verifySource(db: DuckDBConnection, relation: string, name: string, fields: LogicalSchema): Promise<void>;
