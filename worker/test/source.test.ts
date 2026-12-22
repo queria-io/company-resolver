@@ -29,7 +29,9 @@ const dataset = (prefix: string, table: object): StoreAt => {
 describe("loadIndex", () => {
   it("main が指すバージョンの tables.json からファイルを引く", async () => {
     const files = [{ path: "reverse/companies/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
-    expect(await loadIndex(dataset("r/", { files }), "r/")).toMatchObject({
+    expect(
+      await loadIndex(dataset("r/", { files }), "r/", { followMain: true, waitUntil: () => {} }),
+    ).toMatchObject({
       version: ID,
       tables: {
         "reverse.companies": [
@@ -42,7 +44,7 @@ describe("loadIndex", () => {
   it("削除ファイルも引く (読むときに削除した行を除く)", async () => {
     const deletes = { path: "d.parquet", rows: 1, bytes: 1 };
     const files = [{ path: "a.parquet", rows: 1, bytes: 10, deletes }];
-    expect(await loadIndex(dataset("s/", { files }), "s/")).toMatchObject({
+    expect(await loadIndex(dataset("s/", { files }), "s/", { version: ID })).toMatchObject({
       tables: {
         "reverse.companies": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
       },

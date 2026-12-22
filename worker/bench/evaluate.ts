@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { type AssetLog, type Files, rowReader } from "../src/assets";
+import { type AssetLog, type Files, database } from "../src/assets";
 import { type City, forward, loadCities, type Rule } from "../src/forward";
 
 export type Query = { truth: string; name: string; address: string | null };
@@ -32,8 +32,8 @@ export const readQueries = (path: string): Query[] =>
     .split("\n")
     .map((l) => JSON.parse(l));
 
-export const loadLocalCities = (files: Files): Promise<City[]> =>
-  loadCities(rowReader(files, { reads: 0, bytes: 0 }));
+export const loadLocalCities = async (files: Files): Promise<City[]> =>
+  loadCities(await database(files, { reads: 0, bytes: 0 }));
 
 /** off の規則を外して、queries を 1 件ずつ照合する */
 export const evaluate = async (
@@ -56,7 +56,7 @@ export const evaluate = async (
     const log: AssetLog = { reads: 0, bytes: 0 };
     const t0 = performance.now();
     const answer = await forward(
-      rowReader(files, log),
+      await database(files, log),
       cities,
       { name: q.name, address: q.address ?? undefined },
       off,
@@ -64,7 +64,7 @@ export const evaluate = async (
     r.ms.push(performance.now() - t0);
     r.reads.push(log.reads);
     r.kb.push(log.bytes / 1024);
-    const rank = answer.candidates.findIndex((c) => c.corporate_number === q.truth);
+    const rank = answer.candidates.findIndex((c) => c.legal_entity_number === q.truth);
     if (rank === 0) r.top1 += 1;
     if (rank >= 0) r.top5 += 1;
     if (answer.status === "matched") {

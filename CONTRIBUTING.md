@@ -17,7 +17,7 @@ pnpm check       # oxlint と oxfmt
 本物の索引で API を手元で動かすときは、正引きの索引を作ってから `pnpm dev` を実行します。`http://localhost:8787` で API が動きます。
 
 ```bash
-pnpm build:data   # 正引きの索引を public/data/ に置く（data.queria.io から約 1.3 GB、数十分かかる）
+pnpm build:data   # worker/README.md の公開版取得用の認証を設定し、正引きの索引を public/data/ に置く（data.queria.io から約 1.3 GB、数十分かかる）
 pnpm dev
 curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動車株式会社"
 ```

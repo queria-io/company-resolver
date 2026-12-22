@@ -51,7 +51,7 @@ export async function* parseCsv(chunks: AsyncIterable<string>): AsyncGenerator<s
       } else field += c;
     }
   }
-  if (quoted && !quoteSeen) throw new CsvError("CSV の引用符が閉じていません");
+  if (quoted && !quoteSeen) throw new CsvError("A quote in the CSV is not closed");
   if (field !== "" || row.length > 0 || quoted) {
     row.push(field);
     yield row;

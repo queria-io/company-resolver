@@ -10,7 +10,7 @@ export type FormerAddress = {
   prefecture: string | null;
   city: string | null;
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   until: string | null;
 };
 /** 表の旧所在地の行の列 (応答の FormerAddress に写す) */
@@ -42,7 +42,7 @@ type InvoiceRow = Omit<Invoice, "registration_date" | "expire_date" | "disposal_
 };
 
 export type Company = {
-  corporate_number: string;
+  legal_entity_number: string;
   /** closed は登記記録が閉鎖された法人 (清算の結了・合併による解散など) */
   status: "active" | "closed";
   name: string;
@@ -54,14 +54,14 @@ export type Company = {
   prefecture: string | null;
   city: string | null;
   street_number: string | null;
-  lg_code: string | null;
+  local_government_code: string | null;
   /** 法人番号の指定年月日 (YYYY-MM-DD) */
   assignment_date: string | null;
   close_date: string | null;
   /** 閉鎖の事由のコード。01 は清算の結了等、11 は合併による解散等、21 は登記官による閉鎖、31 はその他の清算の結了等 */
   close_cause: string | null;
   /** 合併で解散した法人の承継先の法人番号 */
-  successor_corporate_number: string | null;
+  successor_legal_entity_number: string | null;
   /** 旧商号。古い順。until はその商号でなくなった日 */
   former_names: FormerName[];
   /** 旧所在地。古い順。until はその所在地でなくなった日 */
@@ -109,7 +109,7 @@ const COLUMNS: (keyof Row)[] = [
 ];
 
 /** 法人番号は 13 桁の数字 */
-export const isCorporateNumber = (s: string): boolean => /^\d{13}$/.test(s);
+export const isLegalEntityNumber = (s: string): boolean => /^\d{13}$/.test(s);
 
 const toDate = (d: Day): string | null =>
   d === null ? null : d instanceof Date ? d.toISOString().slice(0, 10) : String(d);
@@ -124,7 +124,7 @@ const toCompany = ({
   invoice,
   ...rest
 }: Row): Company => ({
-  corporate_number: rest.legal_entity_number,
+  legal_entity_number: rest.legal_entity_number,
   status: close_date === null ? "active" : "closed",
   name: rest.name,
   furigana: rest.furigana,
@@ -133,17 +133,17 @@ const toCompany = ({
   prefecture,
   city: city_and_county,
   street_number: rest.street_number,
-  lg_code: rest.local_government_code,
+  local_government_code: rest.local_government_code,
   assignment_date: toDate(assignment_date),
   close_date: toDate(close_date),
   close_cause: rest.close_cause,
-  successor_corporate_number: rest.successor_legal_entity_number,
+  successor_legal_entity_number: rest.successor_legal_entity_number,
   former_names: (former_names ?? []).map((f) => ({ ...f, until: toDate(f.until) })),
   former_addresses: (former_addresses ?? []).map((f) => ({
     prefecture: f.prefecture,
     city: f.city_and_county,
     street_number: f.street_number,
-    lg_code: f.local_government_code,
+    local_government_code: f.local_government_code,
     until: toDate(f.until),
   })),
   // 登録の無い法人の struct は hyparquet が undefined で返す
@@ -187,17 +187,17 @@ export const sizeOf = async (
  */
 export const reverse = async (
   index: Index,
-  corporateNumber: string,
+  legalEntityNumber: string,
   options: OpenOptions = {},
 ): Promise<Company | null> => {
   const rows = await Promise.all(
-    shardFiles(index, "reverse.companies", corporateNumber.slice(-3)).map(async (ref) => {
+    shardFiles(index, "reverse.companies", legalEntityNumber.slice(-3)).map(async (ref) => {
       const bytes = ref.bytes ?? (await sizeOf(index, ref.key, options.onRead));
       // 索引が指すファイルが無いのは索引の誤り。法人が無いとき (404) と区別し、FDL の読み方と同じくエラーにする
       if (bytes === null) throw new Error(`not found: ${ref.key}`);
       // rows は読む範囲に使わない (行グループの行数はフッターから取る)
       const file = await openParquet(index.store, { ...ref, rows: 0, bytes }, options);
-      return readWhere<Row>(file, "legal_entity_number", corporateNumber, COLUMNS);
+      return readWhere<Row>(file, "legal_entity_number", legalEntityNumber, COLUMNS);
     }),
   );
   const row = rows.flat()[0];

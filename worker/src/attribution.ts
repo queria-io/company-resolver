@@ -17,17 +17,23 @@ export const EDINET_ATTRIBUTION =
 export const SEC_ATTRIBUTION =
   "出典：EDGAR（U.S. Securities and Exchange Commission）（https://www.sec.gov/）のデータを Queria が加工して作成";
 
-export type Source = { dataset: string; version: string | null; attribution: string[] };
+export type Source = {
+  dataset: string;
+  version: string | null;
+  reverse_version?: string;
+  attribution: string;
+};
 
-/** version は結果に使った索引のバージョン (データセットのバージョンの ID) */
+/** version は結果に使った索引のバージョン (データセットのバージョンの ID)。出典は 1 つの文字列にまとめる */
 export const sourceOf = (version: string | null, attribution: string[]): Source => ({
   dataset: DATASET,
   version,
-  attribution,
+  attribution: attribution.join(" / "),
 });
 
 /** CSV のように本文に載せられない応答のヘッダ。日本語を書けないので出典は URL エンコードする */
 export const sourceHeaders = (source: Source): Record<string, string> => ({
   "X-Data-Version": source.version ?? "",
-  "X-Attribution": source.attribution.map(encodeURIComponent).join(","),
+  ...(source.reverse_version && { "X-Reverse-Data-Version": source.reverse_version }),
+  "X-Attribution": encodeURIComponent(source.attribution),
 });

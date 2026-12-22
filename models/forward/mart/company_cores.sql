@@ -1,4 +1,4 @@
--- 法人ごとの商号の本体・法人格・local_government_code・商号と、旧商号で引くための行。正引きの索引 (exact_names・rare_postings・common_postings) の元。
+-- 法人ごとの商号の本体・法人格・local_government_code・商号と、旧商号で引くための行。正引きに使う exact_names の元。
 -- 旧商号の行は、本体と法人格を旧商号から作り、商号 (name) と local_government_code は今のものにして、former に旧商号を入れる。
 -- 本体と法人格が今の商号か別の旧商号と同じ行は 1 つにする (今の商号の行を残す)
 WITH n AS (

@@ -1,0 +1,77 @@
+{
+  "name": "static-db-builder",
+  "version": "0.5.0-alpha.0",
+  "description": "Build and verify partitioned Parquet lookup indexes",
+  "bin": {
+    "sdb": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "imports": {
+    "#sdb-text-build": {
+      "types": "./dist/full-text-build.d.ts",
+      "workerd": "./dist/no-text-build.js",
+      "browser": "./dist/no-text-build.js",
+      "node": "./dist/full-text-build.js",
+      "default": "./dist/no-text-build.js"
+    },
+    "#sdb-parquet": {
+      "sdb-json": "./dist/planner/json-only.js",
+      "default": "./dist/planner/parquet.js"
+    },
+    "#sdb-json-build": {
+      "types": "./dist/json-build.d.ts",
+      "workerd": "./dist/no-json-build.js",
+      "browser": "./dist/no-json-build.js",
+      "node": "./dist/json-build.js",
+      "default": "./dist/no-json-build.js"
+    },
+    "#sdb-pagefind-build": {
+      "types": "./dist/pagefind-build.d.ts",
+      "workerd": "./dist/no-pagefind-build.js",
+      "browser": "./dist/no-pagefind-build.js",
+      "node": "./dist/pagefind-build.js",
+      "default": "./dist/no-pagefind-build.js"
+    }
+  },
+  "exports": {
+    ".": "./dist/search.js",
+    "./client": "./dist/client.js",
+    "./reader": "./dist/planner/reader.js",
+    "./build": "./dist/build.js",
+    "./check": "./dist/check.js",
+    "./audit": "./dist/audit.js",
+    "./full-text-build": "./dist/full-text-build.js",
+    "./parquet": "./dist/parquet.js",
+    "./json": "./dist/json.js",
+    "./pagefind": "./dist/pagefind.js",
+    "./benchmark": "./dist/benchmark.js"
+  },
+  "dependencies": {
+    "fzstd": "^0.1.1",
+    "hyparquet": "^1.32.0"
+  },
+  "peerDependencies": {
+    "@duckdb/node-api": "2.0.0-r.1",
+    "esbuild": "^0.27.2",
+    "pagefind": "^1.6.0",
+    "playwright-core": "^1.57.0"
+  },
+  "peerDependenciesMeta": {
+    "@duckdb/node-api": {
+      "optional": true
+    },
+    "pagefind": {
+      "optional": true
+    },
+    "esbuild": {
+      "optional": true
+    },
+    "playwright-core": {
+      "optional": true
+    }
+  },
+  "license": "MIT"
+}

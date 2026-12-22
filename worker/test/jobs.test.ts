@@ -17,6 +17,8 @@ import {
   processChunk,
 } from "../src/jobs";
 
+import { LOCAL } from "./local";
+
 const post = (csv: string, query = "") =>
   app.request(`/v1/jobs${query}`, { method: "POST", body: csv }, env);
 
@@ -61,6 +63,163 @@ beforeAll(async () => {
 });
 
 describe("/v1/jobs", () => {
+  it.each([{ version: "older" }, { revision: "older" }, { revision: undefined }])(
+    "版か revision が変われば途中結果を破棄し、同じ ID で全行を再実行する %j",
+    async (change) => {
+      const csv =
+        "name,seq\n" +
+        Array.from({ length: CHUNK_ROWS + 1 }, (_, i) => `株式会社クエリア,${i}\n`).join("");
+      const { id } = (await (await post(csv)).json()) as JobStatus;
+      const job = await loadJob(env, id);
+      if (!job) throw Error("missing job");
+      expect(job.version).toBe(LOCAL);
+      expect(job.revision).toBeTruthy();
+      await expandSegment(env, job, 0);
+      await processChunk(env, { id, segment: 0, chunk: 0 });
+      // 次のチャンクでは受付時の記録と同梱の索引の組が違う。
+      await env.JOBS.put(`jobs/${id}/job.json`, JSON.stringify({ ...job, ...change }));
+      const message = { kind: "chunk", id, segment: 0, chunk: 1 } as const;
+      expect((await consume("company-resolver-jobs", message)).explicitAcks).toEqual(["m1"]);
+      await failMessage(env, message);
+      await processChunk(env, message);
+      expect(await env.JOBS.head(`jobs/${id}/output/0/1.csv`)).toBeNull();
+      expect(await loadJob(env, id)).toMatchObject({
+        generation: 1,
+        version: job.version,
+        revision: job.revision,
+        created_at: job.created_at,
+      });
+      // 遅れて書かれた旧世代の結果は進捗にも CSV にも入らない。
+      await env.JOBS.put(`jobs/${id}/result/0.csv`, "obsolete");
+      expect(await status(id)).toMatchObject({ status: "running", processed_rows: 0 });
+      expect((await app.request(`/v1/jobs/${id}/result`, {}, env)).status).toBe(409);
+      await consume("company-resolver-jobs", { kind: "segment", id, generation: 1, segment: 0 });
+      for (const chunk of [1, 0]) await processChunk(env, { id, segment: 0, chunk, generation: 1 });
+      expect(await status(id)).toMatchObject({
+        status: "done",
+        processed_rows: CHUNK_ROWS + 1,
+        source: { version: LOCAL, reverse_version: LOCAL },
+      });
+      const text = await (await app.request(`/v1/jobs/${id}/result`, {}, env)).text();
+      expect(text).not.toContain("obsolete");
+      const lines = text.trimEnd().split("\r\n").slice(1);
+      expect(lines).toHaveLength(CHUNK_ROWS + 1);
+      for (const [index, line] of lines.entries())
+        expect(line).toContain(`株式会社クエリア,${index},1000000000001,ambiguous,3`);
+    },
+  );
+
+  it("複数のチャンクが同時に不一致を検出しても次の世代だけを投入する", async () => {
+    const { id } = (await (
+      await post("name\n" + "株式会社クエリア\n".repeat(CHUNK_ROWS + 1))
+    ).json()) as JobStatus;
+    const job = await loadJob(env, id);
+    await env.JOBS.put(`jobs/${id}/job.json`, JSON.stringify({ ...job, revision: "older" }));
+    const sent: JobMessage[] = [];
+    const local = {
+      ...env,
+      JOB_QUEUE: {
+        sendBatch: async (items: { body: JobMessage }[]) => {
+          sent.push(...items.map((m) => m.body));
+        },
+      } as unknown as Queue<JobMessage>,
+    };
+    await Promise.all([0, 1].map((chunk) => processChunk(local, { id, segment: 0, chunk })));
+    expect(sent).toEqual([{ kind: "segment", generation: 1, segment: 0, id }]);
+    expect((await loadJob(env, id))?.generation).toBe(1);
+  });
+
+  it("再投入の2回目の送信が失敗しても元のメッセージの再配達で復旧する", async () => {
+    const { id } = (await (await post("name\nx\n")).json()) as JobStatus;
+    const job = await loadJob(env, id);
+    await env.JOBS.put(
+      `jobs/${id}/job.json`,
+      JSON.stringify({ ...job, revision: "older", segment_rows: Array(101).fill(1) }),
+    );
+    const batches: number[] = [];
+    const local = {
+      ...env,
+      JOB_QUEUE: {
+        sendBatch: async (items: { body: JobMessage }[]) => {
+          batches.push(items.length);
+          if (batches.length === 2) throw Error("send failed");
+        },
+      } as unknown as Queue<JobMessage>,
+    };
+    const msg = { kind: "chunk", id, segment: 0, chunk: 0 } as const;
+    await expect(processChunk(local, msg)).rejects.toThrow("send failed");
+    expect((await loadJob(env, id))?.pendingDispatch).toBeTruthy();
+    await failMessage(local, msg);
+    await processChunk(local, msg);
+    expect(batches).toEqual([100, 1, 100, 1]);
+    expect((await loadJob(env, id))?.pendingDispatch).toBeUndefined();
+    expect((await loadJob(env, id))?.generation).toBe(1);
+  });
+
+  it("版が繰り返し変わっても無限に再投入しない", async () => {
+    const { id } = (await (await post("name\nx\n")).json()) as JobStatus;
+    for (let generation = 0; generation <= 3; generation++) {
+      const job = await loadJob(env, id);
+      await env.JOBS.put(`jobs/${id}/job.json`, JSON.stringify({ ...job, revision: "other" }));
+      await processChunk(env, { id, segment: 0, chunk: 0, generation });
+    }
+    expect((await status(id)).status).toBe("restart_required");
+    const result = await app.request(`/v1/jobs/${id}/result`, {}, env);
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ error: { code: "job_restart_required" } });
+  });
+  it("版の変更後に完了したチャンクが再配信されても結果は残る", async () => {
+    const { id } = await run("name\n株式会社クエリア\n");
+    const job = await loadJob(env, id);
+    await env.JOBS.put(`jobs/${id}/job.json`, JSON.stringify({ ...job, revision: "older" }));
+    await processChunk(env, { id, segment: 0, chunk: 0 });
+    expect((await status(id)).status).toBe("done");
+  });
+  it("main の更新後も同梱版を逆引きし、取り下げ後は逆引きとチャンク処理を止める", async () => {
+    const root = "pinned/";
+    const pinned = { ...env, DATA_SOURCE: root };
+    const path = Object.keys(fixtures).find(
+      (k) => k.includes("companies") && k.includes("/shard=001/") && k.endsWith(".parquet"),
+    );
+    if (!path) throw Error("missing fixture");
+    await env.DATA.put(root + "tables/" + path, fixtures[path]);
+    await env.DATA.put(root + "fdl.json", JSON.stringify({ fdl: "0.1", data_dir: "tables/" }));
+    await env.DATA.put(root + "refs/heads/main", "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c\n");
+    for (const id of [LOCAL, "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c"]) {
+      const dir = root + "versions/" + id + "/";
+      await env.DATA.put(dir + "version.json", JSON.stringify({ fdl: "0.1", id }));
+      await env.DATA.put(
+        dir + "tables.json",
+        JSON.stringify({
+          tables: {
+            "reverse.companies": { files: [{ path, rows: 1, bytes: fixtures[path].byteLength }] },
+          },
+        }),
+      );
+    }
+    const reverse = () => app.request("/v1/reverse?legal_entity_number=1000000000001", {}, pinned);
+    expect(await (await reverse()).json()).toMatchObject({
+      source: { version: LOCAL, reverse_version: LOCAL },
+    });
+    const start = async () => {
+      const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
+      const loaded = await loadJob(env, job.id);
+      if (!loaded) throw Error("missing job");
+      await expandSegment(env, loaded, 0);
+      return { id: job.id, segment: 0, chunk: 0 };
+    };
+    const first = await start();
+    await processChunk(pinned, first);
+    expect((await status(first.id)).source.reverse_version).toBe(LOCAL);
+    await env.DATA.delete(root + `versions/${LOCAL}/version.json`);
+    expect((await reverse()).status).toBeGreaterThanOrEqual(500);
+    await env.DATA.put(root + `versions/${LOCAL}/expired.json`, "{}");
+    expect((await reverse()).status).toBeGreaterThanOrEqual(500);
+    const next = await start();
+    await expect(processChunk(pinned, next)).rejects.toThrow("past retention or withdrawn");
+    expect((await status(next.id)).source.reverse_version).toBeUndefined();
+  });
+
   it("CSV を照合し、入力の列の後ろに法人番号と照合の結果を足した CSV を返す", async () => {
     const job = await run(
       "id,name,address\n1,株式会社クエリア,東京都千代田区\n2,クエリア商事株式会社,\n3,,\n",
@@ -70,13 +229,18 @@ describe("/v1/jobs", () => {
       status: "done",
       rows: 3,
       processed_rows: 3,
-      source: { attribution: [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION] },
+      source: {
+        version: LOCAL,
+        reverse_version: LOCAL,
+        attribution: `${HOUJIN_ATTRIBUTION} / ${INVOICE_ATTRIBUTION}`,
+      },
     });
     const res = await app.request(`/v1/jobs/${job.id}/result`, {}, env);
     expect(res.status).toBe(200);
+    expect(res.headers.get("X-Reverse-Data-Version")).toBe(LOCAL);
     const text = await res.text();
     expect(text.split("\r\n")).toEqual([
-      "﻿id,name,address,corporate_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,lg_code,name_evidence,invoice_registration_number,invoice_status",
+      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status",
       // 郵便番号・丁目番地等・インボイスは候補の 1 位を逆引きした値
       "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered",
       "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired",

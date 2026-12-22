@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bigrams, coreName, legalForm, levenshtein, nfkc, shardOf, townOf } from "../src/normalize";
+import { coreName, legalForm, levenshtein, nfkc, townOf } from "../src/normalize";
 
 describe("normalize", () => {
   it("法人格を分けて商号の本体を取る", () => {
@@ -19,17 +19,10 @@ describe("normalize", () => {
     expect(coreName("A−B–C—D-E")).toBe("ABCDE");
   });
 
-  it("bigram は重複を除き、1 文字の商号はその 1 文字", () => {
-    expect(bigrams("ABAB")).toEqual(["AB", "BA"]);
-    expect(bigrams("A")).toEqual(["A"]);
-    expect(bigrams("")).toEqual([]);
-  });
-
-  it("shard は文字の並びで決まり、英字の bigram も離れた番号に分かれる", () => {
-    // scripts/build-data.mjs の shardSql と同じ値 (コードポイントの和だと 146・159・163 に集まる)
-    expect(["FL", "OP", "PS"].map((g) => shardOf(g, 8192))).toEqual([1054, 2237, 2371]);
-    expect(shardOf("AB", 8192)).not.toBe(shardOf("BA", 8192));
-    expect(shardOf("", 8192)).toBe(0);
+  it("町字番号はデータ生成側の town_of と同じ値を保つ", () => {
+    expect(townOf("日本橋")).toBe(19783);
+    expect(townOf("銀座")).toBe(23180);
+    expect(townOf("𠮷野")).toBe(40999);
   });
 
   it("編集距離は文字単位", () => {

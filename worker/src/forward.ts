@@ -1,30 +1,12 @@
 // 企業名と住所から法人番号の候補を返す。規則は DESIGN.md、索引は models/forward/mart/ の dbt のモデルを静的アセットに置いたもの
-import { type RowReader } from "./assets";
-import {
-  bigrams,
-  cityBucket,
-  coreName,
-  legalForm,
-  levenshtein,
-  nfkc,
-  shardOf,
-  townOf,
-} from "./normalize";
+import { type Client } from "./assets";
+import { type City, type PublicBody } from "./search-spec";
+export type { City } from "./search-spec";
+import type { TextCandidates, TextMatch } from "static-db-builder";
+import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
 
-/** 1 件の検索で引く bigram の数。出現する法人が少ない順に取る */
-const RAREST_GRAMS = 8;
-/** 全国で読む行の上限。出現する法人が少ない bigram から順に、合計がこれに収まるものだけを全国で読む */
-const NATIONAL_ROWS = 10_000;
-/** まとめて照合するとき、同時に進める近い商号の検索の数 (読んだ行を持つメモリを抑える) */
-const FUZZY_CONCURRENCY = 1;
 /** 編集距離で比べる候補の数 (全国と、住所の市区町村の中から、それぞれ) */
 const COMPARE_TOP = 100;
-/** 索引のファイルの分け方。shard の数は scripts/build-data.mjs の TABLES、区分の数は dbt_project.yml の vars と同じ値にする */
-const NAME_SHARDS = 8192;
-const GRAM_SHARDS = 1024;
-const RARE_SHARDS = 8192;
-const CITY_BUCKETS = 64;
-
 export type Input = { name: string; address?: string; limit?: number };
 
 /**
@@ -44,9 +26,8 @@ export const RULES = [
 ] as const;
 export type Rule = (typeof RULES)[number];
 
-export type City = { local_government_code: string; prefecture: string; city_and_county: string };
 export type Row = {
-  local_government_code: string;
+  local_government_code: string | null;
   legal_entity_number: string;
   legal_form: string | null;
   /** 商号の本体。旧商号の行 (former がある) は旧商号の本体 */
@@ -67,13 +48,13 @@ export type Evidence = {
 };
 
 export type Candidate = {
-  corporate_number: string;
+  legal_entity_number: string;
   name: string;
   /** 旧商号と照合したときの、その旧商号 (evidence.name の比較の相手) */
   former_name?: string;
   prefecture: string | null;
   city: string | null;
-  lg_code: string;
+  local_government_code: string | null;
   evidence: Evidence;
 };
 
@@ -111,24 +92,13 @@ let cachedCities: City[] | null = null;
  * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
  * 決着しない)。失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
  */
-export const loadCities = async (read: RowReader): Promise<City[]> => {
+export const loadCities = async (read: Client): Promise<City[]> => {
   if (cachedCities) return cachedCities;
-  const cities = await read<City>("data/cities.parquet");
+  const cities = await read.cities.all();
   if (cities.length > 0) cachedCities = cities;
   return cities;
 };
 
-/** 国の機関と地方公共団体 (forward.public_bodies) */
-type PublicBody = {
-  legal_entity_number: string;
-  name: string;
-  core: string;
-  kind: string;
-  prefecture: string | null;
-  local_government_code: string;
-  /** 都道府県名を付けた名前の本体 (東京都千代田区)。dbt の public_bodies が作る */
-  prefixed_core: string | null;
-};
 /** 名前 (市区町村は「都道府県名＋名前」も) から機関を引く表と、その名前の最も長い文字数 */
 export type PublicBodies = { byName: Map<string, PublicBody[]>; longest: number };
 
@@ -139,9 +109,9 @@ let cachedBodies: PublicBodies | null = null;
  * (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)。
  * 失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
  */
-export const loadPublicBodies = async (read: RowReader): Promise<PublicBodies> => {
+export const loadPublicBodies = async (read: Client): Promise<PublicBodies> => {
   if (cachedBodies) return cachedBodies;
-  const rows = await read<PublicBody>("data/public_bodies.parquet");
+  const rows = await read.public_bodies.all();
   const byName = new Map<string, PublicBody[]>();
   const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
   for (const b of rows) {
@@ -188,8 +158,7 @@ type Owner = { company: Row[] | null; parent: Parent };
 const ownerOf = async (
   core: string,
   bodies: PublicBodies,
-  read: RowReader,
-  keep: (p: Row) => boolean,
+  byName: (prefix: string) => Promise<Row[]>,
 ): Promise<Owner | null> => {
   const parent = parentsOf(core, bodies);
   const chars = Array.from(core);
@@ -204,10 +173,7 @@ const ownerOf = async (
     const found = await Promise.all(
       lengths.slice(k, k + OWNER_BATCH).map(async (n) => {
         const prefix = chars.slice(0, n).join("");
-        // 入力ごとに違うファイルなので、覚えずに読み捨てる
-        return (await read<Row>(exactPath(prefix), false)).filter(
-          (r) => r.core === prefix && keep(r),
-        );
+        return byName(prefix);
       }),
     );
     const rows = found.find((r) => r.length > 0);
@@ -217,20 +183,7 @@ const ownerOf = async (
   return parent.bodies.length > 0 ? { company: null, parent } : null;
 };
 
-type Gram = { g: string; df: number | bigint; idf: number; common_id: number | null };
-type Posting = Row & { g: string };
-/** 引く bigram と、全国で読むか */
-type Chosen = { g: string; df: number; idf: number; commonId: number | null; national: boolean };
-
-const exactPath = (core: string) => `data/exact_names/${shardOf(core, NAME_SHARDS)}.parquet`;
-const gramPath = (g: string) => `data/grams/${shardOf(g, GRAM_SHARDS)}.parquet`;
-const rarePath = (g: string) => `data/rare_postings/${shardOf(g, RARE_SHARDS)}.parquet`;
-const commonPath = (id: number, bucket: number) => `data/common_postings/${id}/${bucket}.parquet`;
-
 export type Ranked = { p: Row; ed: number; cityOk: boolean; label?: string };
-
-/** 索引の 1 行が表す商号: 法人と、商号 (旧商号を含む) の本体・法人格 */
-const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 並べた順のまま、法人ごとに最初の 1 つだけを残す (今の商号と旧商号の両方で一致した法人を 2 回並べない) */
 const firstPerCompany = <T>(xs: readonly T[], p: (x: T) => Row): T[] => {
@@ -253,43 +206,26 @@ const currentFirst = (a: Row, b: Row) => Number(Boolean(a.former)) - Number(Bool
 const keptFirst = (a: Row, b: Row) =>
   currentFirst(a, b) || (a.former ?? "").localeCompare(b.former ?? "");
 
-/**
- * IDF の合計の上位 COMPARE_TOP 社の商号 (rowKey) と合計。旧商号の行は今の商号と別に合計し、同じ法人の行はすべて残す。合計が同じなら商号の編集距離の小さい順
- * (全国で読む bigram が少なく同じ合計の法人が多いとき、入力に近い商号を落とさないため)
- */
-const topByScore = (
-  rows: readonly Posting[],
-  idf: ReadonlyMap<string, number>,
-  core: string,
-): Map<string, number> => {
-  const scores = new Map<string, number>();
-  const distance = new Map<string, number>();
-  for (const r of rows) {
-    const key = rowKey(r);
-    scores.set(key, (scores.get(key) ?? 0) + (idf.get(r.g) ?? 0));
-    // 商号ごとに 1 回だけ計算する (rows には同じ商号が bigram の数だけある)
-    if (!distance.has(key)) distance.set(key, levenshtein(core, r.core));
-  }
+/** 索引の 1 行が表す商号: 法人と、商号 (旧商号を含む) の本体・法人格 */
+const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
+
+/** 一致度が同じなら編集距離の小さい商号を優先する。 */
+const topByScore = (matches: readonly Pick<TextMatch<Row>, "row" | "score">[], core: string) => {
+  const ranked = matches
+    .map(({ row, score }) => ({ row, score, key: rowKey(row), ed: levenshtein(core, row.core) }))
+    .sort((a, b) => b.score - a.score || a.ed - b.ed || a.key.localeCompare(b.key));
   // 上位 COMPARE_TOP 社の商号を、旧商号の行も含めて残す (1 社が今の商号と旧商号で枠を 2 つ使わないように)
   const companies = new Set<string>();
-  return new Map(
-    [...scores]
-      .sort(
-        ([a, x], [b, y]) =>
-          y - x || (distance.get(a) ?? 0) - (distance.get(b) ?? 0) || a.localeCompare(b),
-      )
-      .filter(([key]) => {
-        const cn = key.slice(0, key.indexOf("\t"));
-        if (companies.has(cn)) return true;
-        if (companies.size >= COMPARE_TOP) return false;
-        companies.add(cn);
-        return true;
-      }),
-  );
+  return ranked.filter(({ row }) => {
+    if (companies.has(row.legal_entity_number)) return true;
+    if (companies.size >= COMPARE_TOP) return false;
+    companies.add(row.legal_entity_number);
+    return true;
+  });
 };
 
 /** 1 件の問い合わせを、正規化した商号と住所の市区町村にしたもの */
-type Query = {
+export type Query = {
   input: Input;
   /** 規則を使うか (外した規則は false) */
   on: (rule: Rule) => boolean;
@@ -300,7 +236,7 @@ type Query = {
   /** 住所の市区町村より後ろの先頭の町字の番号。分からなければ null */
   town: number | null;
   legalOk: (p: Row) => boolean;
-  cityOk: (p: { local_government_code: string }) => boolean;
+  cityOk: (p: { local_government_code: string | null }) => boolean;
 };
 
 /** 照合の結果を応答の形にする */
@@ -316,12 +252,16 @@ const answerOf = (
     status,
     same_name_count: sameCount,
     candidates: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
-      corporate_number: p.legal_entity_number,
+      legal_entity_number: p.legal_entity_number,
       name: p.name,
       ...(p.former ? { former_name: p.former } : {}),
-      prefecture: cityOf.get(p.local_government_code)?.prefecture ?? null,
-      city: cityOf.get(p.local_government_code)?.city_and_county ?? null,
-      lg_code: p.local_government_code,
+      prefecture:
+        (p.local_government_code === null ? undefined : cityOf.get(p.local_government_code))
+          ?.prefecture ?? null,
+      city:
+        (p.local_government_code === null ? undefined : cityOf.get(p.local_government_code))
+          ?.city_and_county ?? null,
+      local_government_code: p.local_government_code,
       evidence: {
         name:
           label ??
@@ -357,12 +297,9 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     town: cityAt < 0 ? null : townOf(address.slice(cityAt + inCities[0].city_and_county.length)),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
     legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
-    cityOk: (p) => cityCodes.has(p.local_government_code),
+    cityOk: (p) => p.local_government_code !== null && cityCodes.has(p.local_government_code),
   };
 };
-
-/** former_name: 旧商号の行も照合に使う。外したときは今の商号の行だけを使う */
-const usable = (q: Query, p: Row): boolean => q.on("former_name") || !p.former;
 
 /** town_match: 住所の町字が分かり、市区町村が一致した法人の町字と同じか */
 const townOk = (q: Query, p: Row): boolean =>
@@ -416,52 +353,6 @@ const answerByExact = (
     1,
     firstPerCompany(ranked, (r) => r.p),
   );
-};
-
-/**
- * 引く bigram: 出現する法人が少ない順に RAREST_GRAMS 個。合計が NATIONAL_ROWS に収まるものは全国で読む。
- * 共通の bigram (出現が NATIONAL_ROWS を超える) は全国では読まない (1 件で数十万行になり、Worker のメモリに収まらない)
- */
-const chooseGrams = async (q: Query, read: RowReader): Promise<Chosen[]> => {
-  const wanted = new Set(bigrams(q.core));
-  const shards = [...new Set([...wanted].map(gramPath))];
-  const rows = (await Promise.all(shards.map((p) => read<Gram>(p)))).flat();
-  let total = 0;
-  return rows
-    .filter((r) => wanted.has(r.g))
-    .map((r) => ({ g: r.g, df: Number(r.df), idf: r.idf, commonId: r.common_id }))
-    .sort((a, b) => a.df - b.df || (a.g < b.g ? -1 : 1))
-    .slice(0, RAREST_GRAMS)
-    .map((r) => {
-      total += r.df;
-      return { ...r, national: r.commonId === null && total <= NATIONAL_ROWS };
-    });
-};
-
-/**
- * 引く bigram の行。全国で読む bigram は全部の行、残りは住所の市区町村の行だけ。共通でない bigram は bigram の
- * shard のファイル、共通の bigram (common_id がある) は市区町村の区分ごとのファイルにある (全国では読まない)
- */
-const postingsOf = async (
-  q: Query,
-  chosen: readonly Chosen[],
-  read: RowReader,
-): Promise<Posting[]> => {
-  const buckets = [...new Set([...q.cityCodes].map((c) => cityBucket(c, CITY_BUCKETS)))];
-  // city_search: 全国で読まない bigram も、住所の市区町村の中では読む
-  const local = q.on("city_search") && q.cityCodes.size > 0;
-  const reads = chosen.flatMap((c) => {
-    if (!c.national && !local) return [];
-    const { commonId } = c;
-    const paths = commonId === null ? [rarePath(c.g)] : buckets.map((b) => commonPath(commonId, b));
-    return paths.map(async (p) =>
-      (await read<Posting>(p, false)).filter(
-        (r) =>
-          r.g === c.g && (c.national || q.cityCodes.has(r.local_government_code)) && usable(q, r),
-      ),
-    );
-  });
-  return (await Promise.all(reads)).flat();
 };
 
 /**
@@ -583,45 +474,49 @@ const answerByFuzzy = (
   q: Query,
   cityOf: ReadonlyMap<string, City>,
   exact: readonly Row[],
-  chosen: readonly Chosen[],
-  rows: readonly Posting[],
+  candidates: TextCandidates<Row>,
   owner: Owner | null,
 ): Answer => {
-  const idf = new Map(chosen.map((c) => [c.g, c.idf]));
-  const nationalGrams = new Set(chosen.filter((c) => c.national).map((c) => c.g));
-  // same_name_candidates: 商号が同じ法人は、引いた bigram をすべて持つ行として全国の候補に加える
-  // (住所が無く、共通の bigram しか持たない商号でも、同じ商号の法人を候補に並べるため)
-  const sameName = q.on("same_name_candidates")
-    ? exact.flatMap((p) => chosen.map((c) => ({ ...p, g: c.g })))
-    : [];
-  const national = topByScore(
-    [...rows.filter((p) => nationalGrams.has(p.g)), ...sameName],
-    idf,
+  // 同じ商号を全国の候補に加え、転置索引で一致済みでも全語分を再加点する。
+  const scores = new Map(candidates.unfiltered.map((hit) => [rowKey(hit.row), hit.score]));
+  const rows = new Map(
+    [...candidates.unfiltered, ...candidates.filtered].map((hit) => [rowKey(hit.row), hit.row]),
+  );
+  if (q.on("same_name_candidates") && candidates.queryScore !== null) {
+    for (const row of exact) {
+      const key = rowKey(row);
+      scores.set(key, (scores.get(key) ?? 0) + candidates.queryScore);
+      rows.set(key, row);
+    }
+  }
+  const general = topByScore(
+    [...scores].map(([key, score]) => ({ row: rows.get(key)!, score })),
     q.core,
   );
   const local = topByScore(
-    rows.filter((p) => q.on("city_search") && q.cityCodes.has(p.local_government_code)),
-    idf,
+    q.on("city_search") && q.cityCodes.size
+      ? candidates.filtered.map((hit) => ({ row: rows.get(rowKey(hit.row))!, score: hit.score }))
+      : [],
     q.core,
   );
   // score: 入力が商号の先頭と一致して後ろに文字が続く候補 (末尾が欠けた入力)
   const prefixed = (p: Row) =>
     q.on("score") && p.core.length > q.core.length && p.core.startsWith(q.core);
-  const byKey = new Map([...rows, ...sameName].map((p) => [rowKey(p), p]));
-  const sorted = [...new Set([...national.keys(), ...local.keys()])]
-    .flatMap((key) => {
-      const p = byKey.get(key);
-      if (!p) return [];
-      const score = Math.max(national.get(key) ?? 0, local.get(key) ?? 0);
+  const best = new Map(general.map((hit) => [hit.key, hit]));
+  for (const hit of local) {
+    if (!best.has(hit.key) || hit.score > best.get(hit.key)!.score) best.set(hit.key, hit);
+  }
+  const sorted = [...best.values()]
+    .map(({ row: p, score, ed }) => {
       const r = {
         p,
         score,
-        ed: levenshtein(q.core, p.core),
+        ed,
         cityOk: q.cityOk(p),
         legal: q.legalOk(p),
         ...(prefixed(p) ? { label: "prefix" } : {}),
       };
-      return [{ ...r, cost: scoreOf(q, r) }];
+      return { ...r, cost: scoreOf(q, r) };
     })
     .sort(
       (a, b) =>
@@ -635,7 +530,8 @@ const answerByFuzzy = (
   // 今の商号と旧商号の両方で候補になった法人は、前に並んだ方だけを残す
   const ranked = firstPerCompany(sorted, (r) => r.p);
   const top = ranked[0];
-  const sameCount = chosen.length > 0 || exact.length > 0 ? sameOf(q, exact).length : null;
+  const sameCount =
+    candidates.queryScore !== null || exact.length > 0 ? sameOf(q, exact).length : null;
   const byOwner = owner === null ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
   if (byOwner) return byOwner;
   // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があれば、商号が同じでも 1 件に決めない
@@ -658,54 +554,32 @@ const answerByFuzzy = (
 
 /**
  * 正引き。まず商号が同じ法人を引き、それで答えが決まらない問い合わせだけ bigram の索引で近い商号を検索する。
+ * 引く bigram を決める表は、商号が同じ法人の表と並べて読む (答えが決まるのを待ってから読むと、往復が 1 回増える)。
  * 複数の問い合わせは並べて読む (同じファイルは 1 回だけ読む)。応答は inputs と同じ順
  */
 export const forwardMany = async (
-  read: RowReader,
+  read: Client,
   cities: readonly City[],
   inputs: readonly Input[],
   off: ReadonlySet<Rule> = new Set(),
 ): Promise<Answer[]> => {
   const queries = inputs.map((input) => queryOf(input, cities, off));
-  // prefix_owner の候補: 入力に法人格が無く、先頭が法人の商号か機関の名前のもの。
-  // 入力の全体と商号が同じ法人があれば ownerAnswer は使わないので、先頭の商号のファイルを読まない
-  const ownerOfQuery = async (q: Query, exact: readonly Row[]): Promise<Owner | null> => {
-    if (!q.on("prefix_owner") || q.lf !== null || exact.length > 0) return null;
-    return ownerOf(q.core, await loadPublicBodies(read), read, (p) => usable(q, p));
-  };
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
-  const exact = await Promise.all(
-    queries.map(async (q) =>
-      q.core === ""
-        ? []
-        : (await read<Row>(exactPath(q.core))).filter((p) => p.core === q.core && usable(q, p)),
-    ),
-  );
-  const answers = queries.map((q, i) => answerByExact(q, cityOf, exact[i]));
-  const rest = queries.flatMap((_, i) => (answers[i] === null ? [i] : []));
-  // 近い商号の検索は FUZZY_CONCURRENCY 件ずつ進める (1 件で数 MB を読むので、全部を並べるとメモリが足りない)
-  await Promise.all(
-    Array.from({ length: FUZZY_CONCURRENCY }, async () => {
-      for (let i = rest.shift(); i !== undefined; i = rest.shift()) {
-        const q = queries[i];
-        // 先頭の持ち主は bigram の索引と関係なく求まるので、並べて読む
-        const [{ chosen, rows }, owner] = await Promise.all([
-          chooseGrams(q, read).then(async (chosen) => ({
-            chosen,
-            rows: await postingsOf(q, chosen, read),
-          })),
-          ownerOfQuery(q, exact[i]),
-        ]);
-        answers[i] = answerByFuzzy(q, cityOf, exact[i], chosen, rows, owner);
-      }
-    }),
-  );
-  return answers.map((a, i) => a ?? answerByFuzzy(queries[i], cityOf, exact[i], [], [], null));
+  return read.searchNames(queries, {
+    includeUnfiltered: true,
+    resolveExact: (q, rows) => answerByExact(q, cityOf, rows),
+    async context(q, rows, lookup) {
+      if (!q.on("prefix_owner") || q.lf !== null || rows.length > 0) return null;
+      return ownerOf(q.core, await loadPublicBodies(read), lookup);
+    },
+    resolveText: (q, rows, candidates, owner) =>
+      answerByFuzzy(q, cityOf, rows, candidates, owner ?? null),
+  });
 };
 
 /** 1 件の正引き */
 export const forward = async (
-  read: RowReader,
+  read: Client,
   cities: readonly City[],
   input: Input,
   off: ReadonlySet<Rule> = new Set(),

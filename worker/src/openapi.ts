@@ -25,12 +25,12 @@ const query = (name: string, schema: object, description: string, required = fal
 
 const ERRORS = {
   400: error("パラメータが不正 (code: invalid_request)"),
-  401: error("API キーが正しくない (code: invalid_key)"),
+  401: error("API キーが無いか正しくない (code: invalid_key)"),
   403: error(
     "キーが止められている (code: key_suspended) か、キーに登録していない Origin から呼んだ (code: origin_not_allowed)",
   ),
   429: error(
-    "回数の上限を超えた (code: rate_limited)。無料のキーは 1 分に 300 回・1 日 5 万回、Pro のキーは 1 分に 3,000 回、キーなしは IP アドレスごとに 1 分に 10 回・1 日 100 回",
+    "回数の上限を超えた (code: rate_limited)。無料のキーは 1 分に 300 回・1 日 5 万回、Pro のキーは 1 分に 3,000 回",
   ),
   500: error("サーバーの問題 (code: internal)"),
 };
@@ -43,7 +43,7 @@ const addressParam = query(
 );
 const limitParam = query(
   "limit",
-  { type: "integer", minimum: 1, maximum: 20, default: 5 },
+  { type: "integer", minimum: 1, maximum: 20, default: 10 },
   "返す候補の数",
 );
 
@@ -66,6 +66,7 @@ const schemas = {
               "pro_required",
               "not_found",
               "job_running",
+              "job_restart_required",
               "payload_too_large",
               "rate_limited",
               "internal",
@@ -83,11 +84,10 @@ const schemas = {
     properties: {
       dataset: str("索引のデータセット (所有者/名前。queria/company_resolver)"),
       version: nstr("結果に使った索引のバージョン (データセットのバージョンの ID)"),
-      attribution: {
-        type: "array",
-        items: { type: "string" },
-        description: "出典の表示。結果を公開するときは一緒に表示する",
-      },
+      reverse_version: str(
+        "法人番号からの逆引きに使用した FDL の版。ジョブは逆引きした結果のセグメントがある場合に返す",
+      ),
+      attribution: str("出典の表示。結果を公開するときは一緒に表示する"),
     },
   },
   Evidence: {
@@ -109,14 +109,21 @@ const schemas = {
   },
   Candidate: {
     type: "object",
-    required: ["corporate_number", "name", "prefecture", "city", "lg_code", "evidence"],
+    required: [
+      "legal_entity_number",
+      "name",
+      "prefecture",
+      "city",
+      "local_government_code",
+      "evidence",
+    ],
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       name: str("今の商号"),
       former_name: str("旧商号と照合した候補の、その旧商号"),
       prefecture: nstr(),
       city: nstr(),
-      lg_code: str("本店の市区町村の全国地方公共団体コード (6 桁)"),
+      local_government_code: nstr("本店の市区町村の全国地方公共団体コード (6 桁)"),
       evidence: ref("Evidence"),
     },
   },
@@ -139,23 +146,23 @@ const schemas = {
   Suggestion: {
     type: "object",
     required: [
-      "corporate_number",
+      "legal_entity_number",
       "name",
       "furigana",
       "prefecture",
       "city",
       "street_number",
-      "lg_code",
+      "local_government_code",
       "evidence",
     ],
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       name: str("今の商号"),
       furigana: nstr("フリガナ。正引きで埋めた候補は null"),
       prefecture: nstr(),
       city: nstr(),
       street_number: nstr("丁目番地等。正引きで埋めた候補は null"),
-      lg_code: nstr(),
+      local_government_code: nstr(),
       former_name: str("旧商号と照合した候補の、その旧商号"),
       evidence: {
         type: "object",
@@ -190,7 +197,7 @@ const schemas = {
   Company: {
     type: "object",
     properties: {
-      corporate_number: str("法人番号 (13 桁)"),
+      legal_entity_number: str("法人番号 (13 桁)"),
       status: { type: "string", enum: ["active", "closed"] },
       name: str("商号"),
       furigana: nstr(),
@@ -199,11 +206,11 @@ const schemas = {
       prefecture: nstr(),
       city: nstr(),
       street_number: nstr(),
-      lg_code: nstr(),
+      local_government_code: nstr(),
       assignment_date: nstr("法人番号の指定年月日"),
       close_date: nstr(),
       close_cause: nstr("閉鎖の事由のコード"),
-      successor_corporate_number: nstr("合併で解散した法人の承継先の法人番号"),
+      successor_legal_entity_number: nstr("合併で解散した法人の承継先の法人番号"),
       former_names: {
         type: "array",
         items: {
@@ -219,7 +226,7 @@ const schemas = {
             prefecture: nstr(),
             city: nstr(),
             street_number: nstr(),
-            lg_code: nstr(),
+            local_government_code: nstr(),
             until: nstr(),
           },
         },
@@ -236,9 +243,17 @@ const schemas = {
     required: ["id", "status", "rows", "processed_rows", "created_at", "expires_at", "source"],
     properties: {
       id: str("ジョブの ID (UUID)"),
-      status: { type: "string", enum: ["running", "done"] },
+      status: {
+        type: "string",
+        enum: ["running", "done", "restart_required"],
+        description:
+          "版変更で最大3回、同じ ID で自動再実行する。上限を超えると restart_required で停止し、CSV 全体の再投入が必要",
+      },
       rows: { type: "integer" },
-      processed_rows: { type: "integer" },
+      processed_rows: {
+        type: "integer",
+        description: "現在の実行で照合済みの行数。自動再実行で 0 に戻ることがある",
+      },
       created_at: str(),
       expires_at: str("結果を返す期限 (作成から 7 日)"),
       source: ref("Source"),
@@ -282,9 +297,9 @@ export const openapi = {
     version: API_VERSION,
     description: [
       "企業名・住所から法人番号を照合し、法人番号から法人の状態を返す API。",
-      "API キーを `key` のクエリか `Authorization: Bearer` で渡す。キーは [queria.io](https://queria.io/settings/developer-keys) でログインして発行する。ブラウザから呼ぶときは、呼び出し元の Origin をキーに登録する。",
+      "API キーを `Authorization: Bearer` で渡す（`key` のクエリは Origin を登録したブラウザ用のキーだけ）。キーは [queria.io](https://queria.io/settings/developer-keys) でログインして発行する。ブラウザから呼ぶときは、呼び出し元の Origin をキーに登録する。",
       '結果を公開するときは `source.attribution` の出典も表示する。エラーは `{"error": {"code", "message"}}` の形で返す。',
-      "回数の上限はキーごとに、無料のキーが 1 分に 300 回・1 日 5 万回、Pro のキーが 1 分に 3,000 回。キーなしの試用は IP アドレスごとに 1 分に 10 回・1 日 100 回。ほかに IP アドレスごとに、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回まで。`POST /v1/jobs` は Pro のキーだけが使える。無料のキーで結果を公開するときは出典を表示する。",
+      "回数の上限はキーごとに、無料のキーが 1 分に 300 回・1 日 5 万回、Pro のキーが 1 分に 3,000 回。ほかに IP アドレスごとに、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回まで。`POST /v1/jobs` は Pro のキーだけが使える。無料のキーで結果を公開するときは出典を表示する。",
       "`info.version` はセマンティックバージョニングで付ける。1.0.0 より前は互換性を約束しないが、変えるときは [GitHub Releases](https://github.com/queria-io/company-resolver/releases) に書く。照合の規則は [DESIGN.md](https://github.com/queria-io/company-resolver/blob/main/DESIGN.md)。",
     ].join("\n\n"),
   },
@@ -300,6 +315,8 @@ export const openapi = {
     "/v1/forward/batch": {
       post: {
         summary: "20 件までまとめて照合する",
+        description:
+          "上限が 20 件なのは、1 回の呼び出しの CPU 時間と、GET で渡すときの URL の長さ (16 KB まで) に収めるため。もっと多いときは POST /v1/jobs を使う",
         requestBody: {
           required: true,
           content: {
@@ -374,7 +391,7 @@ export const openapi = {
       get: {
         summary: "法人番号から法人の今の状態を返す",
         parameters: [
-          query("corporate_number", { type: "string", pattern: "^\\d{13}$" }, "法人番号", true),
+          query("legal_entity_number", { type: "string", pattern: "^\\d{13}$" }, "法人番号", true),
         ],
         responses: {
           200: json(ref("Company"), "法人"),
@@ -475,7 +492,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに corporate_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・lg_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version",
+          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {
@@ -483,7 +500,7 @@ export const openapi = {
             content: { "text/csv": { schema: { type: "string" } } },
           },
           404: error("ジョブが見つからない (code: not_found)"),
-          409: error("照合が終わっていない (code: job_running)"),
+          409: error("照合中 (job_running) または索引変更で再投入が必要 (job_restart_required)"),
           ...ERRORS,
         },
       },

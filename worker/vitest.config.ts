@@ -30,6 +30,7 @@ const indexFixture: Plugin = {
 };
 
 export default defineConfig({
+  resolve: { alias: { "./search-limits": join(import.meta.dirname, "test/search-limits.ts") } },
   test: { exclude: ["bench/**", "node_modules/**"] },
   plugins: [
     indexFixture,

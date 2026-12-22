@@ -210,9 +210,9 @@ def main() -> None:
             "FDL_WORKING": str(tmp / "work.sqlite"),
             "FDL_DATA_PATH": f"{FIXTURE}/",
         }
-        # 共通の bigram (common_postings) と、候補を前もって並べる接頭辞 (autocomplete_top_candidates) の経路も試すよう、閾値を小さくする
+        # 入力補完の接頭辞は dbt で閾値を下げて試す
         subprocess.run(
-            ["dbt", "run", "--quiet", "--vars", '{"forward_national_rows": 2, "autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
+            ["dbt", "run", "--quiet", "--vars", '{"autocomplete_leaf_companies": 2}'], cwd=ROOT, env=env, check=True
         )
         con = duckdb.connect()
         con.execute(f"ATTACH 'ducklake:sqlite:{tmp}/work.sqlite' AS c (READ_ONLY)")
@@ -221,6 +221,9 @@ def main() -> None:
         subprocess.run(
             ["node", "scripts/build-data.mjs", "--catalog", f"ducklake:sqlite:{tmp}/work.sqlite", str(FIXTURE / "assets")],
             cwd=ROOT / "worker", check=True,
+        )
+        subprocess.run(
+            ["pnpm", "exec", "oxfmt", "test/fixture/assets/data/version.json"], cwd=ROOT / "worker", check=True
         )
         # 正引きの表は assets/ に分けて置いたので、dbt が書いたファイルは残さない
         shutil.rmtree(FIXTURE / "forward")
@@ -232,7 +235,7 @@ def write_manifest(con: duckdb.DuckDBPyConnection) -> None:
         rows = con.execute(f"SELECT data_file FROM ducklake_list_files('c', '{table}', schema => 'reverse')").fetchall()
         return sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
 
-    manifest = {"version": "local", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
+    manifest = {"version": "019a3c4e-0000-7000-8000-000000000000", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
     (FIXTURE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

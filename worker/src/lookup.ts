@@ -3,7 +3,7 @@ import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl";
 
 import { type Company, reverse } from "./reverse";
 import { type Country, type Security, securities } from "./securities";
-import { loadIndex, type StoreAt } from "./source";
+import { loadIndex, type LookupSource, type StoreAt } from "./source";
 
 export type DataEnv = {
   /**
@@ -48,21 +48,21 @@ const storeAt = (env: DataEnv): StoreAt => {
 export type Lookup = {
   /** 引いた索引のバージョン */
   version: string;
-  company: (corporateNumber: string) => Promise<Company | null>;
+  company: (legalEntityNumber: string) => Promise<Company | null>;
   securities: (country: Country, code: string) => Promise<Security[]>;
 };
 
 /** 逆引きの索引を 1 回だけ開き、法人番号から法人を引く関数を返す */
 export const openLookup = async (
   env: DataEnv,
+  selection: LookupSource,
   onRead?: (bytes: number) => void,
-  waitUntil?: (p: Promise<unknown>) => void,
 ): Promise<Lookup> => {
-  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, waitUntil);
+  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, selection);
   const cache = footers(env.DATA_SOURCE, index.version);
   return {
     version: index.version,
-    company: (corporateNumber) => reverse(index, corporateNumber, { cache, onRead }),
+    company: (legalEntityNumber) => reverse(index, legalEntityNumber, { cache, onRead }),
     securities: (country, code) => securities(index, country, code, { cache, onRead }),
   };
 };

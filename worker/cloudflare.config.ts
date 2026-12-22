@@ -13,7 +13,13 @@ const DATA_SOURCE = bindings.text("datasets/queria/company_resolver/");
 const ASSETS = bindings.assets();
 // 静的アセットはまず Worker が受ける。外からは返さない
 const assets = { runWorkerFirst: true };
-const observability = { enabled: true, headSamplingRate: 1, issues: { enabled: true } };
+// 呼び出しのログ (URL に検索の条件が入る) は残さない
+const observability = {
+  enabled: true,
+  headSamplingRate: 1,
+  logs: { invocationLogs: false },
+  issues: { enabled: true },
+};
 
 /**
  * 大きな CSV の照合のセグメント (1,000 行) とチャンク (20 行) のメッセージ。同じ Worker の queue で 1 つずつ処理する。
@@ -144,7 +150,7 @@ export default defineConfig(({ mode }) => {
             JOBS: bindings.r2({ name: "queria-company-resolver-jobs" }),
             JOB_QUEUE: jobs.binding,
             GATEWAY,
-            // API キーの照合と回数の上限 (src/keys.ts)。queria.io の queria-api-keys
+            // API キーの照合と回数の上限 (src/api/keys.ts)。queria.io の queria-api-keys
             KEYS: bindings.worker({ worker: "queria-api-keys" }),
             ...rateLimits("3002", "3003"),
           },
