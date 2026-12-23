@@ -1,12 +1,15 @@
-import * as client from "@queria-io/fdl";
-import { all, exact, fdl, fullText, httpPublished, type Config } from "static-db-builder/config";
+import { httpPublished, type Config } from "static-db-builder/config";
+import { all, exact, inverted } from "static-db-builder/engine/parquet";
+import { workersAssets } from "static-db-builder/host/workers-assets";
+import { fdl } from "static-db-builder/source/fdl";
 
 import { searchCheck } from "./scripts/check-search.ts";
+import { nameSearch } from "./src/name-search.ts";
 
-const target = { host: "workers-assets" as const, path: "data", manifest: "version.json" };
+const target = { host: workersAssets(), path: "data", manifest: "version.json" };
 
 export default {
-  source: fdl("https://data.queria.io/datasets/queria/company_resolver/", client, {
+  source: fdl("https://data.queria.io/datasets/queria/company_resolver/", {
     version: process.env.SDB_FDL_VERSION,
   }),
   schema: "forward",
@@ -14,13 +17,11 @@ export default {
     // 商号の本体から法人を引く。同じ商号の並びは市区町村、法人番号の順
     exact_names: {
       byName: exact("core", { order: ["local_government_code", "legal_entity_number"] }),
-      byText: fullText("core", {
-        match: "partial",
+      byText: inverted("core", {
         document: "legal_entity_number",
         filterBy: "local_government_code",
         order: ["local_government_code", "legal_entity_number"],
-        maxTerms: 8,
-        unfilteredDfLimit: 10_000,
+        access: nameSearch,
       }),
     },
     cities: { all: all({ order: ["local_government_code"] }) },
@@ -33,7 +34,7 @@ export default {
       }),
     },
   },
-  target,
+  ...target,
   check: searchCheck(
     process.env.SDB_INITIAL_BUILD === "1"
       ? null

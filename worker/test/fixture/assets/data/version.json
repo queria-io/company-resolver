@@ -1,226 +1,235 @@
 {
-  "sdb": 4,
-  "filtered": { "exact_names_byText_rare": {} },
+  "sdb": 5,
   "version": "019a3c4e-0000-7000-8000-000000000000",
-  "tables": {
-    "exact_names_byName": {
-      "kind": "hash",
-      "key": "core",
-      "buckets": 1,
-      "path": "data/exact_names_byName",
-      "hash": "bucket[1]"
-    },
-    "exact_names_byText_terms": {
-      "kind": "hash",
-      "key": "g",
-      "buckets": 1,
-      "path": "data/exact_names_byText_terms",
-      "hash": "bucket[1]"
-    },
-    "exact_names_byText_rare": {
-      "kind": "hash",
-      "key": "g",
-      "buckets": 1,
-      "filterBy": "local_government_code",
-      "blankValues": true,
-      "path": "data/exact_names_byText_rare",
-      "hash": "bucket[1]"
-    },
-    "exact_names_byText_hot": {
-      "kind": "filtered",
-      "column": "local_government_code",
-      "group": "__sdb_group",
-      "nullBucket": true,
-      "blankValues": true,
-      "buckets": 1,
-      "path": "data/exact_names_byText_hot",
-      "hash": "bucket[1]"
-    },
-    "cities_all": { "kind": "plain", "path": "data/cities_all" },
-    "public_bodies_all": { "kind": "plain", "path": "data/public_bodies_all" },
-    "autocomplete_dense_prefixes_all": {
-      "kind": "plain",
-      "path": "data/autocomplete_dense_prefixes_all"
-    },
-    "autocomplete_top_candidates_byPrefix": {
-      "kind": "hash",
-      "key": "prefix",
-      "buckets": 1,
-      "path": "data/autocomplete_top_candidates_byPrefix",
-      "hash": "bucket[1]"
-    },
-    "autocomplete_leaf_candidates_byLeaf": {
-      "kind": "hash",
-      "key": "leaf",
-      "buckets": 1,
-      "path": "data/autocomplete_leaf_candidates_byLeaf",
-      "hash": "bucket[1]"
+  "engines": {
+    "parquet": {
+      "format": 1,
+      "metadata": {
+        "sdb": 4,
+        "filtered": { "exact_names_byText_rare": {} },
+        "version": "019a3c4e-0000-7000-8000-000000000000",
+        "tables": {
+          "exact_names_byName": {
+            "kind": "hash",
+            "key": "core",
+            "buckets": 1,
+            "path": "data/parquet/exact_names_byName",
+            "hash": "bucket[1]"
+          },
+          "exact_names_byText_terms": {
+            "kind": "hash",
+            "key": "g",
+            "buckets": 1,
+            "path": "data/parquet/exact_names_byText_terms",
+            "hash": "bucket[1]"
+          },
+          "exact_names_byText_rare": {
+            "kind": "hash",
+            "key": "g",
+            "buckets": 1,
+            "filterBy": "local_government_code",
+            "blankValues": true,
+            "path": "data/parquet/exact_names_byText_rare",
+            "hash": "bucket[1]"
+          },
+          "exact_names_byText_hot": {
+            "kind": "filtered",
+            "column": "local_government_code",
+            "group": "__sdb_group",
+            "nullBucket": true,
+            "blankValues": true,
+            "buckets": 1,
+            "path": "data/parquet/exact_names_byText_hot",
+            "hash": "bucket[1]"
+          },
+          "cities_all": { "kind": "plain", "path": "data/parquet/cities_all" },
+          "public_bodies_all": { "kind": "plain", "path": "data/parquet/public_bodies_all" },
+          "autocomplete_dense_prefixes_all": {
+            "kind": "plain",
+            "path": "data/parquet/autocomplete_dense_prefixes_all"
+          },
+          "autocomplete_top_candidates_byPrefix": {
+            "kind": "hash",
+            "key": "prefix",
+            "buckets": 1,
+            "path": "data/parquet/autocomplete_top_candidates_byPrefix",
+            "hash": "bucket[1]"
+          },
+          "autocomplete_leaf_candidates_byLeaf": {
+            "kind": "hash",
+            "key": "leaf",
+            "buckets": 1,
+            "path": "data/parquet/autocomplete_leaf_candidates_byLeaf",
+            "hash": "bucket[1]"
+          }
+        },
+        "allocation": {
+          "cities_all": 1,
+          "public_bodies_all": 1,
+          "autocomplete_dense_prefixes_all": 1,
+          "exact_names_byText_hot": 0,
+          "exact_names_byName": 1,
+          "exact_names_byText_terms": 1,
+          "exact_names_byText_rare": 1,
+          "autocomplete_top_candidates_byPrefix": 1,
+          "autocomplete_leaf_candidates_byLeaf": 1
+        },
+        "zstd": {
+          "exact_names_byName": { "defaultLevel": 3, "level": 3 },
+          "exact_names_byText_terms": { "defaultLevel": 3, "level": 3 },
+          "exact_names_byText_rare": { "defaultLevel": 9, "level": 9 },
+          "exact_names_byText_hot": { "defaultLevel": 9, "level": 9 },
+          "cities_all": { "defaultLevel": 3, "level": 3 },
+          "public_bodies_all": { "defaultLevel": 3, "level": 3 },
+          "autocomplete_dense_prefixes_all": { "defaultLevel": 3, "level": 3 },
+          "autocomplete_top_candidates_byPrefix": { "defaultLevel": 3, "level": 3 },
+          "autocomplete_leaf_candidates_byLeaf": { "defaultLevel": 3, "level": 3 }
+        },
+        "format": "parquet",
+        "logical": {
+          "exact_names_byName": {
+            "core": { "kind": "text", "nullable": false },
+            "local_government_code": { "kind": "text", "nullable": true },
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "legal_form": { "kind": "text", "nullable": true },
+            "name": { "kind": "text", "nullable": false },
+            "former": { "kind": "text", "nullable": true },
+            "town": { "kind": "integer", "nullable": true }
+          },
+          "exact_names_byText_terms": {
+            "g": { "kind": "text", "nullable": false },
+            "df": { "kind": "bigint", "nullable": false },
+            "idf": { "kind": "real", "nullable": false }
+          },
+          "exact_names_byText_rare": {
+            "g": { "kind": "text", "nullable": false },
+            "core": { "kind": "text", "nullable": false },
+            "local_government_code": { "kind": "text", "nullable": true },
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "legal_form": { "kind": "text", "nullable": true },
+            "name": { "kind": "text", "nullable": false },
+            "former": { "kind": "text", "nullable": true },
+            "town": { "kind": "integer", "nullable": true }
+          },
+          "cities_all": {
+            "local_government_code": { "kind": "text", "nullable": false },
+            "prefecture": { "kind": "text", "nullable": false },
+            "city_and_county": { "kind": "text", "nullable": false }
+          },
+          "public_bodies_all": {
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "name": { "kind": "text", "nullable": false },
+            "core": { "kind": "text", "nullable": false },
+            "kind": { "kind": "text", "nullable": false },
+            "prefecture": { "kind": "text", "nullable": false },
+            "local_government_code": { "kind": "text", "nullable": false },
+            "prefixed_core": { "kind": "text", "nullable": true }
+          },
+          "autocomplete_dense_prefixes_all": { "prefix": { "kind": "text", "nullable": false } },
+          "autocomplete_top_candidates_byPrefix": {
+            "prefix": { "kind": "text", "nullable": false },
+            "rank": { "kind": "bigint", "nullable": false },
+            "key": { "kind": "text", "nullable": false },
+            "kind": { "kind": "text", "nullable": false },
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "edinet_capital": { "kind": "integer", "nullable": true },
+            "name": { "kind": "text", "nullable": false },
+            "furigana": { "kind": "text", "nullable": true },
+            "local_government_code": { "kind": "text", "nullable": true },
+            "street_number": { "kind": "text", "nullable": true }
+          },
+          "autocomplete_leaf_candidates_byLeaf": {
+            "leaf": { "kind": "text", "nullable": false },
+            "key": { "kind": "text", "nullable": false },
+            "kind": { "kind": "text", "nullable": false },
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "edinet_capital": { "kind": "integer", "nullable": true },
+            "name": { "kind": "text", "nullable": false },
+            "furigana": { "kind": "text", "nullable": true },
+            "local_government_code": { "kind": "text", "nullable": true },
+            "street_number": { "kind": "text", "nullable": true }
+          },
+          "exact_names_byText_hot": {
+            "g": { "kind": "text", "nullable": false },
+            "core": { "kind": "text", "nullable": false },
+            "local_government_code": { "kind": "text", "nullable": true },
+            "legal_entity_number": { "kind": "text", "nullable": false },
+            "legal_form": { "kind": "text", "nullable": true },
+            "name": { "kind": "text", "nullable": false },
+            "former": { "kind": "text", "nullable": true },
+            "town": { "kind": "integer", "nullable": true }
+          }
+        },
+        "columns": {
+          "exact_names_byName": [
+            ["core", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["town", "INT32", "INT_32", "OPTIONAL"]
+          ],
+          "exact_names_byText_terms": [
+            ["g", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["df", "INT64", "INT_64", "OPTIONAL"],
+            ["idf", "DOUBLE", "", "OPTIONAL"]
+          ],
+          "exact_names_byText_rare": [
+            ["g", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["core", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["town", "INT32", "INT_32", "OPTIONAL"]
+          ],
+          "exact_names_byText_hot": [],
+          "cities_all": [
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["prefecture", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["city_and_county", "BYTE_ARRAY", "UTF8", "REQUIRED"]
+          ],
+          "public_bodies_all": [
+            ["legal_entity_number", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["name", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["core", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["kind", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["prefecture", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "REQUIRED"],
+            ["prefixed_core", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
+          ],
+          "autocomplete_dense_prefixes_all": [["prefix", "BYTE_ARRAY", "UTF8", "REQUIRED"]],
+          "autocomplete_top_candidates_byPrefix": [
+            ["prefix", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["rank", "INT64", "INT_64", "OPTIONAL"],
+            ["key", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["kind", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["edinet_capital", "INT32", "INT_32", "OPTIONAL"],
+            ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["furigana", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["street_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
+          ],
+          "autocomplete_leaf_candidates_byLeaf": [
+            ["leaf", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["key", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["kind", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["edinet_capital", "INT32", "INT_32", "OPTIONAL"],
+            ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["furigana", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
+            ["street_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
+          ]
+        }
+      }
     }
   },
-  "allocation": {
-    "cities_all": 1,
-    "public_bodies_all": 1,
-    "autocomplete_dense_prefixes_all": 1,
-    "exact_names_byText_hot": 0,
-    "exact_names_byName": 1,
-    "exact_names_byText_terms": 1,
-    "exact_names_byText_rare": 1,
-    "autocomplete_top_candidates_byPrefix": 1,
-    "autocomplete_leaf_candidates_byLeaf": 1
-  },
-  "zstd": {
-    "exact_names_byName": { "defaultLevel": 3, "level": 3 },
-    "exact_names_byText_terms": { "defaultLevel": 3, "level": 3 },
-    "exact_names_byText_rare": { "defaultLevel": 9, "level": 9 },
-    "exact_names_byText_hot": { "defaultLevel": 9, "level": 9 },
-    "cities_all": { "defaultLevel": 3, "level": 3 },
-    "public_bodies_all": { "defaultLevel": 3, "level": 3 },
-    "autocomplete_dense_prefixes_all": { "defaultLevel": 3, "level": 3 },
-    "autocomplete_top_candidates_byPrefix": { "defaultLevel": 3, "level": 3 },
-    "autocomplete_leaf_candidates_byLeaf": { "defaultLevel": 3, "level": 3 }
-  },
-  "logical": {
-    "exact_names_byName": {
-      "core": { "kind": "text", "nullable": false },
-      "local_government_code": { "kind": "text", "nullable": true },
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "legal_form": { "kind": "text", "nullable": true },
-      "name": { "kind": "text", "nullable": false },
-      "former": { "kind": "text", "nullable": true },
-      "town": { "kind": "integer", "nullable": true }
-    },
-    "exact_names_byText_terms": {
-      "g": { "kind": "text", "nullable": false },
-      "df": { "kind": "bigint", "nullable": false },
-      "idf": { "kind": "real", "nullable": false }
-    },
-    "exact_names_byText_rare": {
-      "g": { "kind": "text", "nullable": false },
-      "core": { "kind": "text", "nullable": false },
-      "local_government_code": { "kind": "text", "nullable": true },
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "legal_form": { "kind": "text", "nullable": true },
-      "name": { "kind": "text", "nullable": false },
-      "former": { "kind": "text", "nullable": true },
-      "town": { "kind": "integer", "nullable": true }
-    },
-    "cities_all": {
-      "local_government_code": { "kind": "text", "nullable": false },
-      "prefecture": { "kind": "text", "nullable": false },
-      "city_and_county": { "kind": "text", "nullable": false }
-    },
-    "public_bodies_all": {
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "name": { "kind": "text", "nullable": false },
-      "core": { "kind": "text", "nullable": false },
-      "kind": { "kind": "text", "nullable": false },
-      "prefecture": { "kind": "text", "nullable": false },
-      "local_government_code": { "kind": "text", "nullable": false },
-      "prefixed_core": { "kind": "text", "nullable": true }
-    },
-    "autocomplete_dense_prefixes_all": { "prefix": { "kind": "text", "nullable": false } },
-    "autocomplete_top_candidates_byPrefix": {
-      "prefix": { "kind": "text", "nullable": false },
-      "rank": { "kind": "bigint", "nullable": false },
-      "key": { "kind": "text", "nullable": false },
-      "kind": { "kind": "text", "nullable": false },
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "edinet_capital": { "kind": "integer", "nullable": true },
-      "name": { "kind": "text", "nullable": false },
-      "furigana": { "kind": "text", "nullable": true },
-      "local_government_code": { "kind": "text", "nullable": true },
-      "street_number": { "kind": "text", "nullable": true }
-    },
-    "autocomplete_leaf_candidates_byLeaf": {
-      "leaf": { "kind": "text", "nullable": false },
-      "key": { "kind": "text", "nullable": false },
-      "kind": { "kind": "text", "nullable": false },
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "edinet_capital": { "kind": "integer", "nullable": true },
-      "name": { "kind": "text", "nullable": false },
-      "furigana": { "kind": "text", "nullable": true },
-      "local_government_code": { "kind": "text", "nullable": true },
-      "street_number": { "kind": "text", "nullable": true }
-    },
-    "exact_names_byText_hot": {
-      "g": { "kind": "text", "nullable": false },
-      "core": { "kind": "text", "nullable": false },
-      "local_government_code": { "kind": "text", "nullable": true },
-      "legal_entity_number": { "kind": "text", "nullable": false },
-      "legal_form": { "kind": "text", "nullable": true },
-      "name": { "kind": "text", "nullable": false },
-      "former": { "kind": "text", "nullable": true },
-      "town": { "kind": "integer", "nullable": true }
-    }
-  },
-  "format": "parquet",
-  "revision": "5564afafe0bf9b0a50d6d54efe0a433b992666e022f0464ac536b1f92093acd3",
-  "columns": {
-    "exact_names_byName": [
-      ["core", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["town", "INT32", "INT_32", "OPTIONAL"]
-    ],
-    "exact_names_byText_terms": [
-      ["g", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["df", "INT64", "INT_64", "OPTIONAL"],
-      ["idf", "DOUBLE", "", "OPTIONAL"]
-    ],
-    "exact_names_byText_rare": [
-      ["g", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["core", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["town", "INT32", "INT_32", "OPTIONAL"]
-    ],
-    "exact_names_byText_hot": [],
-    "cities_all": [
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["prefecture", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["city_and_county", "BYTE_ARRAY", "UTF8", "REQUIRED"]
-    ],
-    "public_bodies_all": [
-      ["legal_entity_number", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["name", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["core", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["kind", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["prefecture", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "REQUIRED"],
-      ["prefixed_core", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
-    ],
-    "autocomplete_dense_prefixes_all": [["prefix", "BYTE_ARRAY", "UTF8", "REQUIRED"]],
-    "autocomplete_top_candidates_byPrefix": [
-      ["prefix", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["rank", "INT64", "INT_64", "OPTIONAL"],
-      ["key", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["kind", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["edinet_capital", "INT32", "INT_32", "OPTIONAL"],
-      ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["furigana", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["street_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
-    ],
-    "autocomplete_leaf_candidates_byLeaf": [
-      ["leaf", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["key", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["kind", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["legal_entity_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["edinet_capital", "INT32", "INT_32", "OPTIONAL"],
-      ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["furigana", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["local_government_code", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-      ["street_number", "BYTE_ARRAY", "UTF8", "OPTIONAL"]
-    ]
-  },
+  "revision": "7f552e8b17572e43a6f5f73cc04f476cfe6d50ed7abf345731934f64bdc9bf1d",
   "created_at": null,
-  "bytes": 23176,
+  "bytes": 23351,
   "files": 9
 }

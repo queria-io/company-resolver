@@ -1,5 +1,6 @@
 import "tsx/esm";
-import { buildProject, fdl } from "static-db-builder/build";
+import { buildProject } from "static-db-builder/build";
+import { fdl } from "static-db-builder/source/fdl";
 
 const { default: settings } = await import("../sdb.config.ts");
 const config = { ...settings };
@@ -12,9 +13,7 @@ if (arg === "--catalog") {
   config.outDir = outDir;
   config.check = false;
 } else if (arg) {
-  config.source = fdl(arg, await import("@queria-io/fdl"), {
-    version: process.env.SDB_FDL_VERSION,
-  });
+  config.source = fdl(arg, { version: process.env.SDB_FDL_VERSION });
 }
 
 const { count, bytes } = await buildProject(config);

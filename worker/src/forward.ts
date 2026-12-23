@@ -1,7 +1,7 @@
 // 企業名と住所から法人番号の候補を返す。規則は DESIGN.md、索引は models/forward/mart/ の dbt のモデルを静的アセットに置いたもの
 import { type Client } from "./assets";
 import type { Rows } from "./sdb.generated";
-import type { TextMatch } from "static-db-builder";
+import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
 
 export type City = Rows["cities"];
@@ -212,7 +212,7 @@ const keptFirst = (a: Row, b: Row) =>
 const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 一致度が同じなら編集距離の小さい商号を優先する。 */
-const topByScore = (matches: readonly Pick<TextMatch<Row>, "row" | "score">[], core: string) => {
+const topByScore = (matches: readonly TextMatch[], core: string) => {
   const ranked = matches
     .map(({ row, score }) => ({ row, score, key: rowKey(row), ed: levenshtein(core, row.core) }))
     .sort((a, b) => b.score - a.score || a.ed - b.ed || a.key.localeCompare(b.key));
@@ -471,37 +471,18 @@ const scoreOf = (
   return name + city + legalForm - former - town;
 };
 
-/** bigram の索引で見つけた商号。queryScore は選んだ語がすべて一致したときの一致度 */
-type TextCandidates = {
-  /** 全国から探した商号 */
-  unfiltered: readonly TextMatch<Row>[];
-  /** 住所の市区町村の中から探した商号。市区町村が分からなければ unfiltered と同じ */
-  filtered: readonly TextMatch<Row>[];
-  queryScore: number | null;
-};
-
 /** 商号の本体が key と同じ法人。旧商号の規則 (former_name) を外したときは、旧商号の行を除く */
 const byName = async (read: Client, q: Query, key: string): Promise<Row[]> => {
   const rows = key ? await read.exact_names.byName(key) : [];
   return q.on("former_name") ? rows : rows.filter((row) => !row.former);
 };
 
-const byText = async (read: Client, q: Query): Promise<TextCandidates> => {
-  const { byText } = read.exact_names;
-  const accept = (hits: readonly TextMatch<Row>[]) =>
-    q.on("former_name") ? hits : hits.filter((hit) => !hit.row.former);
-  const codes = q.on("city_search") ? [...q.cityCodes] : [];
-  const [country, city] = await Promise.all([
-    byText(q.core),
-    codes.length ? byText(q.core, { where: { local_government_code: codes } }) : null,
-  ]);
-  const unfiltered = accept(country.matches);
-  return {
-    unfiltered,
-    filtered: city ? accept(city.matches) : unfiltered,
-    queryScore: country.queryScore,
-  };
-};
+/** 商号の本体が近い法人 */
+const byText = (read: Client, q: Query): Promise<TextCandidates> =>
+  nameCandidates(read.exact_names.byText, q.core, {
+    cities: q.on("city_search") ? [...q.cityCodes] : [],
+    former: q.on("former_name"),
+  });
 
 /** bigram の索引で見つけた近い商号を候補に並べた応答 */
 const answerByFuzzy = (
@@ -601,7 +582,7 @@ export const forwardMany = async (
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
   const exact = Promise.all(queries.map((q) => byName(read, q, q.core)));
   // 答えが決まる問い合わせでは使わないので待たない。失敗は、使う問い合わせの byText で返す
-  for (const q of queries) read.exact_names.byText.preload(q.core).catch(() => {});
+  for (const q of queries) read.exact_names.byText.terms(q.core).catch(() => {});
   const rows = await exact;
   const answers: Answer[] = [];
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する

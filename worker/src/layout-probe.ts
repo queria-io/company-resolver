@@ -1,5 +1,5 @@
-import { hash, open } from "static-db-builder";
-import type { Read } from "static-db-builder";
+import { hash } from "static-db-builder";
+import { open, type Read } from "static-db-builder/reader";
 import type { AssetLog } from "./assets";
 
 type Kind = "single" | "batch";
@@ -42,14 +42,14 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
   const totals = { single: empty(), batch: empty() };
   return {
     revision: plan.revision,
-    start(log: AssetLog, kind: Kind) {
+    start(log: AssetLog, kind: Kind, revision: string | undefined) {
       const measured = (log.measured = { reads: 0, bytes: 0 });
       const kept = new Set<string>();
       // Uncached lookups running together share one read of the same file.
       const active = new Set<string>();
       let bytes = 0,
         reads = 0,
-        valid = true,
+        valid = revision === plan.revision,
         done = false;
       function count(
         load: Read,
@@ -93,10 +93,6 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
 
       const reader: typeof open = (...args) => {
         const index = open(...args);
-        if (!("revision" in args[0]) || args[0].revision !== plan.revision) {
-          valid = false;
-          return index;
-        }
         return {
           ...index,
           get<T>(load: Read, name: string, key: string, filters?: ReadonlySet<string>) {

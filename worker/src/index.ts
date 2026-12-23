@@ -105,7 +105,9 @@ const assets = async (env: Env, kind?: "single" | "batch") => {
   const manifest = await loadIndex(files);
   const sink = env.LAYOUT_METRICS;
   const active =
-    kind && sink && manifest.revision === probe?.revision ? probe?.start(log, kind) : undefined;
+    kind && sink && manifest.revision === probe?.revision
+      ? probe?.start(log, kind, manifest.revision)
+      : undefined;
   const read = await database(files, log, manifest, active?.reader);
   return {
     read,
