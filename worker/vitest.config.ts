@@ -34,10 +34,10 @@ const smallSearchLimit: Plugin = {
   name: "small-search-limit",
   enforce: "pre",
   transform(code, id) {
-    if (!id.endsWith("/src/sdb.generated.ts")) return null;
-    const limit = /unfilteredDfLimit: 10000/;
-    if (!limit.test(code)) throw Error("unfilteredDfLimit was not found");
-    return code.replace(limit, "unfilteredDfLimit: 2");
+    if (!id.endsWith("/src/name-search.ts")) return null;
+    const limit = /unfilteredDf: (10_000|10000|1e4)/;
+    if (!limit.test(code)) throw Error("unfilteredDf was not found");
+    return code.replace(limit, "unfilteredDf: 2");
   },
 };
 

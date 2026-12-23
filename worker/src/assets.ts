@@ -1,8 +1,11 @@
 import { search } from "./sdb.generated.ts";
-import type { open } from "static-db-builder";
-import { createClient, loadManifest, type Manifest } from "static-db-builder/client";
+import { createTableClient, loadManifest, type Manifest } from "static-db-builder/client";
+import type { Layout, open } from "static-db-builder/reader";
 
 const { destination } = search;
+
+/** Parquet の表の分け方。目録のうち、SDB の Parquet エンジンが書いた部分 */
+export const layoutOf = (manifest: Manifest) => manifest.engines.parquet.metadata as Layout;
 
 /** パスのファイルの中身。無ければ null */
 export type Files = (path: string) => Promise<ArrayBuffer | null>;
@@ -40,7 +43,8 @@ export async function database(
   reader?: typeof open,
 ) {
   manifest ??= await loadIndex(files);
-  const client = await createClient(
+  const layout = layoutOf(manifest);
+  const client = await createTableClient(
     { ...search, reader },
     {
       files,
@@ -51,7 +55,7 @@ export async function database(
         if (
           log.measured &&
           ["exact_names_byName", "exact_names_byText_terms", "exact_names_byText_rare"].some(
-            (name) => path.startsWith(manifest.tables[name].path + "/"),
+            (name) => path.startsWith(layout.tables[name].path + "/"),
           )
         ) {
           log.measured.reads++;

@@ -51,7 +51,7 @@
 
 同じ入力版・同じ照合規則の 2 ビルドを使う。変えてよいのは exact_names_byName、exact_names_byText_terms、exact_names_byText_rare の丸読みのハッシュ分割と大きなキーの専用ファイル。生成時に版、ファイルのハッシュ、列、対象外の表の一致を検査する。検索規則や論理行の同一性は別途確認が必要。行グループの一部読みや、選ぶ語・地域を変えた場合には使えない。
 
-worker から実行する。BASE と ALT は version.json を含むディレクトリ、AUX は同じ版の cities_all.parquet と public_bodies_all.parquet を含むディレクトリ。PLAN は作業用の出力パス。各回別プロセスで実行する。
+worker から実行する。BASE と ALT は version.json と parquet/ を含むディレクトリ、AUX は同じ版の cities_all.parquet と public_bodies_all.parquet を含むディレクトリ。PLAN は作業用の出力パス。各回別プロセスで実行する。
 
 ```sh
 node scripts/layout-plan.mjs "$BASE" "$ALT" > "$PLAN"

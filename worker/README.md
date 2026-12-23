@@ -73,32 +73,32 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 [forwardMany](src/forward.ts) は、商号が同じ法人と語の辞書を同時に読み始め、商号が同じ法人だけで確定できない問い合わせについて近い商号を検索する。1 件の候補だけで数 MB に達するため、近い商号の検索は 1 件ずつ行う。先頭の商号の調査は、近い商号の検索と並列で実行する。住所や旧名の扱い、法人の確定と順位付けは Worker で行う。通常のビルドでは比較先にも同じ読み方を使うため、読み方を変えたときは変更前のコードでも別途比較する。
 
-Node 24 と pnpm を使う。SDB は [ビルド済みのパッケージ](vendor/static-db-builder/README.md) を `file:` で参照する。リポジトリのルートで `pnpm install --frozen-lockfile` を実行する。生成済みの dist は整形せず、同梱前の出力をそのまま使う。
+Node 24 と pnpm を使う。SDB は npm の [static-db-builder](https://www.npmjs.com/package/static-db-builder) を使う。正式版の前は互換性が約束されないので、バージョンを固定する。`worker/` で `pnpm install --frozen-lockfile` を実行する。
 
-dbt が正規化した forward.exact_names を入力にする。SDB が文字 bigram、文書頻度、IDF を生成し、地域で分ける語を決める。全国で探す累積文書数の上限 `unfilteredDfLimit` は 10,000。所在地が NULL の行は元の列値を保ち、専用区画に置く。
+dbt が正規化した forward.exact_names を入力にする。SDB が文字 bigram、文書頻度、IDF を生成し、地域で分ける語を決める。引く語の選び方と一致度の計算は [src/name-search.ts](src/name-search.ts) にある。1 件で引く語は 8 個まで、全国で探す語の累積文書数の上限は 10,000。同じ値を sdb.config.ts の `access` に渡し、ファイルの分け方を決めるのに使う。所在地が NULL の行は元の列値を保ち、専用区画に置く。
 
 全国版は前回公開した Worker の `/_sdb/data/version.json` と検索で使うファイルだけを取得する。Worker とビルド環境の両方に同じ非公開の `SDB_PUBLISHED_TOKEN` を設定する。既定の接続先は https://company-resolver.queria.io/ 。別環境ではその環境専用のトークンと `SDB_PUBLISHED_ORIGIN` を使う。認証エラーや版の切り替わりはビルド失敗になる。両版とも今回の検索コードで照合するため、データ更新による正当な結果変更も差分になる。
 
-前回の SDB 公開版がないときと、検索の名前や対象の表を変えて公開版と比較できないときだけ、`SDB_INITIAL_BUILD=1 pnpm build:data` で候補を作る。初回は候補を検索するが、前回の応答や読取量とは比較できない。初回の設定は永続化しない。
+前回の SDB 公開版がないときと、検索の名前、対象の表、SDB の目録の形式のどれかを変えて公開版と比較できないときだけ、`SDB_INITIAL_BUILD=1 pnpm build:data` で候補を作る。初回は候補を検索するが、前回の応答や読取量とは比較できない。初回の設定は永続化しない。
 
 - 通常のビルドは 1 回だけ生成する。配布先の上限は全体で 95,000 ファイル、各 25 MiB。全行照合と 2 回生成による再現性の確認は SDB 側のテストと CI で行う。
 - この設定では `check: searchCheck(...)` により、ビルド時に指定の JSONL を使って検索する。`pnpm exec sdb check` で、生成済みの出力に同じ検索を再実行できる。`check` を省略するか `false` にするとビルド時の検索検査は省かれる。fixture 用の `--catalog` は `check: false` で公開先に接続しない。
 - `bench` の 117 件で応答の一致を確認する。読取回数・バイト数・段数の合計と p95 が増えた場合は止める。さらに各ファイルの先頭 1 件は読取回数とバイト数の増加を 5% までとし、全検索で段数の増加と読取回数が 2 倍を超える変更を拒む。段数は同時に要求したファイルをまとめて返すテストで数える。
 - Worker は version.json の配置と各 Parquet の列をクライアントで照合する。意図的に列を変えた場合は、目録の差分と検索結果を確認する。
 
-Worker は同じ設定で完全一致と語辞書を並列に引き、必要なときだけ転置索引を読む。地域分割した語は地域指定時だけ使う。分割数と地域分割した語の番号は `version.json` から読む。配布時は Worker とファイルを同時に更新する。分割数や検索の名前を変更したらテスト用ファイルも作り直す。町字番号を決めるハッシュは Python の town_of と合わせる。
+Worker は同じ設定で完全一致と語辞書を並列に引き、必要なときだけ転置索引を読む。地域分割した語は地域指定時だけ使う。SDB は Parquet のファイルを `data/parquet/` に置く。分割数と地域分割した語の番号は `version.json` から読む。配布時は Worker とファイルを同時に更新する。分割数や検索の名前を変更したらテスト用ファイルも作り直す。町字番号を決めるハッシュは Python の town_of と合わせる。
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|
-| `exact_names_byName` | `data/exact_names_byName/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・local_government_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号） |
-| `exact_names_byText_terms` | `data/exact_names_byText_terms/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF |
-| `exact_names_byText_rare` | `data/exact_names_byText_rare/{shard}.parquet` | 地域分割しない bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき） |
-| `exact_names_byText_hot` | `data/exact_names_byText_hot/{group}/{bucket}.parquet` | 語ごとのファイルが大きく、全国検索の上限も超えた bigram の法人。市区町村コードのハッシュで分割し、未設定は専用区画に置く |
-| `cities_all` | `data/cities_all.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
-| `autocomplete_dense_prefixes_all` | `data/autocomplete_dense_prefixes_all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
-| `autocomplete_top_candidates_byPrefix` | `data/autocomplete_top_candidates_byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |
-| `autocomplete_leaf_candidates_byLeaf` | `data/autocomplete_leaf_candidates_byLeaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。分割数は目録を参照 |
-| `public_bodies_all` | `data/public_bodies_all.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
+| `exact_names_byName` | `data/parquet/exact_names_byName/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・local_government_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号） |
+| `exact_names_byText_terms` | `data/parquet/exact_names_byText_terms/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF |
+| `exact_names_byText_rare` | `data/parquet/exact_names_byText_rare/{shard}.parquet` | 地域分割しない bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき） |
+| `exact_names_byText_hot` | `data/parquet/exact_names_byText_hot/{group}/{bucket}.parquet` | 語ごとのファイルが大きく、全国検索の上限も超えた bigram の法人。市区町村コードのハッシュで分割し、未設定は専用区画に置く |
+| `cities_all` | `data/parquet/cities_all.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
+| `autocomplete_dense_prefixes_all` | `data/parquet/autocomplete_dense_prefixes_all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
+| `autocomplete_top_candidates_byPrefix` | `data/parquet/autocomplete_top_candidates_byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |
+| `autocomplete_leaf_candidates_byLeaf` | `data/parquet/autocomplete_leaf_candidates_byLeaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。分割数は目録を参照 |
+| `public_bodies_all` | `data/parquet/public_bodies_all.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
 
 補完では、よく使う短い接頭辞で全候補を読まずに済むよう、dbt が接頭辞一覧と順位付き候補、その他の候補を前計算する。Worker の [autocomplete.ts](src/autocomplete.ts) が一覧を読み、接頭辞に応じて上位候補か残りの候補を引く。sdb.config.ts に `all` と `exact` で対応する表と列を指定すると、候補表の分割数は圧縮後の推定容量とファイル枠で決まる。町字番号は `src/normalize.ts` の `townOf` と生成側の式を合わせる。地域の分割に使う Iceberg のハッシュとは独立している。
 

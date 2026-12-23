@@ -1,4 +1,4 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["*.md", "vendor/static-db-builder/dist/**"]
+  "ignorePatterns": ["*.md", "src/sdb.generated.ts"]
 }

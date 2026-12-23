@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import { open } from "static-db-builder";
 import { createProbe, type Summary } from "../src/layout-probe";
 
 import { search } from "../src/sdb.generated";
 
-const { destination } = search;
+/** SDB は Parquet のファイルを data/parquet/ に置く */
+const destination = { ...search.destination, path: search.destination.path + "/parquet" };
 
 const revision = "a".repeat(64);
 const ordinary = { buckets: 1, sizes: [10], large: {} };
@@ -23,7 +23,13 @@ const manifest = {
   tables: Object.fromEntries(
     Object.keys(plan.tables).map((name) => [
       name,
-      { kind: "hash", key: "key", buckets: 1, path: "data/" + name, hash: "bucket[1]" },
+      {
+        kind: "hash" as const,
+        key: "key",
+        buckets: 1,
+        path: "data/parquet/" + name,
+        hash: "bucket[1]",
+      },
     ]),
   ),
 } as const;
@@ -33,8 +39,8 @@ async function run(
   pin = revision,
 ) {
   const log = { reads: 1, bytes: 42 };
-  const { reader, finish } = probe.start(log, kind);
-  const db = reader({ ...manifest, revision: pin } as Parameters<typeof open>[0], destination);
+  const { reader, finish } = probe.start(log, kind, pin);
+  const db = reader(manifest, destination);
   const read = async () => [];
   await db.getMany(read, "exact_names_byText_terms", ["secret", "other"]);
   await db.get(read, "exact_names_byText_terms", "secret");
@@ -76,8 +82,8 @@ it("再利用しない読み手でも、同時に読む同じファイルは1回
   const probe = createProbe(plan, (x) => rows.push(x));
   const stream = Object.assign(async () => [], { uncached: true as const });
   for (let i = 0; i < 20; i++) {
-    const { reader, finish } = probe.start({ reads: 0, bytes: 0 }, "single");
-    const db = reader({ ...manifest, revision } as Parameters<typeof open>[0], destination);
+    const { reader, finish } = probe.start({ reads: 0, bytes: 0 }, "single", revision);
+    const db = reader(manifest, destination);
     const get = () => db.get(stream, "exact_names_byText_rare", "private");
     await Promise.all([get(), get()]);
     await get();
@@ -111,7 +117,6 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
   const probe = createProbe(plan, (x) => rows.push(x));
   const layout = {
     ...manifest,
-    revision,
     filtered: { exact_names_byText_rare: { common: 1 } },
     tables: {
       ...manifest.tables,
@@ -122,15 +127,15 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
         column: "region",
         buckets: 1,
         hash: "bucket[1]",
-        path: "data/exact_names_byText_hot",
+        path: "data/parquet/exact_names_byText_hot",
       },
     },
   } as const;
   const expected = { key: "common", region: "north" };
   const read = async <T>() => [expected, { key: "common", region: "south" }] as T[];
   for (let i = 0; i < 20; i++) {
-    const { reader, finish } = probe.start({ reads: 1, bytes: 42 }, "single");
-    const db = reader(layout as Parameters<typeof open>[0], destination);
+    const { reader, finish } = probe.start({ reads: 1, bytes: 42 }, "single", revision);
+    const db = reader(layout, destination);
     const filter = new Set(["north"]);
     const results =
       i % 2

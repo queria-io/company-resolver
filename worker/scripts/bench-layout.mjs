@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { searchCheck } from "./check-search.ts";
-import { loadIndex, database } from "../src/assets.ts";
+import { loadIndex, layoutOf, database } from "../src/assets.ts";
 import { forwardMany, forward, loadCities } from "../src/forward.ts";
 import { createProbe } from "../src/layout-probe.ts";
 
@@ -12,16 +12,18 @@ if (!plan || !["single", "batch", "duplicate"].includes(mode))
   throw Error("Expected dataDir auxDir plan.json|- [single|batch|duplicate]");
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 const manifest = json(join(root, "version.json"));
+const layout = layoutOf(manifest);
 const aux = ["cities_all", "public_bodies_all"];
 for (const name of aux) {
-  manifest.tables[name] ??= { kind: "plain", path: "data/" + name };
+  layout.tables[name] ??= { kind: "plain", path: "data/parquet/" + name };
 }
 const data = Buffer.from(JSON.stringify(manifest));
 const files = async (path) => {
   const part = path.slice(5);
-  const dir = aux.some((k) => part === k + ".parquet") ? auxDir : root;
+  const table = aux.find((k) => part === `parquet/${k}.parquet`);
+  const file = table ? join(auxDir, table + ".parquet") : join(root, part);
   try {
-    return new Uint8Array(part === "version.json" ? data : await readFile(join(dir, part))).buffer;
+    return new Uint8Array(part === "version.json" ? data : await readFile(file)).buffer;
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -53,7 +55,7 @@ for (const [i, group] of groups.entries()) {
   const log = { reads: 0, bytes: 0 };
   const t = performance.now();
   const release = await loadIndex(files);
-  const active = probe?.start(log, single ? "single" : "batch");
+  const active = probe?.start(log, single ? "single" : "batch", release.revision);
   const read = await database(files, log, release, active?.reader);
   const cities = await loadCities(read);
   if (single) await forward(read, cities, group[0]);
