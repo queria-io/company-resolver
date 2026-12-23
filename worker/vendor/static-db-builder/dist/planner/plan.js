@@ -37,7 +37,7 @@ export function compareLayout(tables, actual, target, expectedColumns) {
         const table = actual.tables[name];
         if (!table && tables[name].optional)
             return 1;
-        if (table?.kind !== "hash" && table?.kind !== "region")
+        if (table?.kind !== "hash" && table?.kind !== "filtered")
             throw Error("incompatible index " + name);
         return table.buckets;
     });
@@ -60,11 +60,11 @@ export function physical(a) {
         return { kind: "plain", order: a.order };
     if (a.by === "prefix")
         return { kind: "sorted", key: a.key, order: a.order };
-    const { key, rows, filterBy, unfiltered } = a;
+    const { key, rows, filterBy, unfiltered, blankValues } = a;
     const batchSize = filterBy ? 1 : a.keysPerQuery;
     const hints = {
         ...(batchSize ? { batchSize } : {}),
-        ...(filterBy ? { filterBy, unfiltered } : {}),
+        ...(filterBy ? { filterBy, unfiltered, ...(blankValues ? { blankValues } : {}) } : {}),
     };
     const order = a.stable ? [...a.order, "row_number() over ()"] : a.order;
     if (rows !== undefined)
@@ -87,10 +87,11 @@ export function plan(indexes, other = {}) {
                 if (Object.hasOwn(tables, sub))
                     throw Error("duplicate table " + sub);
                 tables[sub] = {
-                    kind: "region",
-                    region: t.filterBy,
+                    kind: "filtered",
+                    column: t.filterBy,
                     group: "__sdb_group",
                     nullBucket: true,
+                    ...(t.blankValues ? { blankValues: true } : {}),
                     buckets: "auto",
                     order: t.order,
                 };

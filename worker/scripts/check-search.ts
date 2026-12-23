@@ -1,6 +1,6 @@
 import type { SearchCheck } from "static-db-builder/build";
 import type { Client } from "../src/assets.ts";
-import type { City } from "../src/search-spec.ts";
+import type { City } from "../src/forward.ts";
 type API = typeof import("../src/forward.ts");
 type Prepared = { api: API; cities: City[] };
 type Input = { name: string; address?: string | null };

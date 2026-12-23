@@ -45,3 +45,5 @@ export declare function createClient<I extends Record<string, (Binding & {
 }) | AssetEngine>, A extends Tables = {}, C extends Record<string, Compose> = {}>(config: Config<I, A, C>, io: Transport): Promise<Client<I, A, C>>;
 /** Lower-level table declarations and custom reader tests, without engine groups. */
 export declare function createTableClient<I extends Record<string, Engine>, A extends Tables = {}, C extends Record<string, Compose> = {}>(config: Config<I, A, C>, io: Transport): Promise<Client<I, A, C>>;
+/** Read index files over HTTP. Pass a binding's fetch to read Workers static assets. */
+export declare function httpFiles(base?: string | URL, fetcher?: (url: string) => Promise<Response>): (path: string) => Promise<ArrayBuffer | null>;

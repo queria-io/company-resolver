@@ -135,7 +135,8 @@ export async function build(db, tables, schema, root, version, created_at, optio
     }
     try {
         const first = await pass(out, "candidate");
-        console.log("SDB pass 1", first.metrics.seconds);
+        if (!options.report)
+            console.log("SDB pass 1", first.metrics.seconds);
         const second = ci ? await pass(temp + "/second", "reproduction") : null;
         const differentFiles = second ? compare(first.inventory, second.inventory) : null;
         const samples = await options.replay?.(out, false);
@@ -158,7 +159,10 @@ export async function build(db, tables, schema, root, version, created_at, optio
             differentFiles,
             checked: first.checked,
         };
-        console.log("SDB audit", JSON.stringify(summary));
+        if (options.report)
+            options.report(summary);
+        else
+            console.log("SDB audit", JSON.stringify(summary));
         await options.beforeSwitch?.(out);
         const current = target + "/" + folder;
         const backup = out + ".previous";

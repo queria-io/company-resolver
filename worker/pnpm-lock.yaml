@@ -22,7 +22,7 @@ importers:
         version: 1.32.0
       static-db-builder:
         specifier: file:./vendor/static-db-builder
-        version: file:vendor/static-db-builder(@duckdb/node-api@2.0.0-r.1)
+        version: file:vendor/static-db-builder
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1147,13 +1147,10 @@ packages:
     resolution: {directory: vendor/static-db-builder, type: directory}
     hasBin: true
     peerDependencies:
-      '@duckdb/node-api': 2.0.0-r.1
       esbuild: ^0.27.2
       pagefind: ^1.6.0
       playwright-core: ^1.57.0
     peerDependenciesMeta:
-      '@duckdb/node-api':
-        optional: true
       esbuild:
         optional: true
       pagefind:
@@ -2188,12 +2185,11 @@ snapshots:
 
   stackback@0.0.2: {}
 
-  static-db-builder@file:vendor/static-db-builder(@duckdb/node-api@2.0.0-r.1):
+  static-db-builder@file:vendor/static-db-builder:
     dependencies:
+      '@duckdb/node-api': 2.0.0-r.1
       fzstd: 0.1.1
       hyparquet: 1.32.0
-    optionalDependencies:
-      '@duckdb/node-api': 2.0.0-r.1
 
   std-env@4.3.0: {}
 

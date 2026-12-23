@@ -41,7 +41,6 @@ export type Env = DataEnv &
     ASSETS: Fetcher;
     SDB_PUBLISHED_TOKEN?: string;
     LAYOUT_METRICS?: AnalyticsEngineDataset;
-    INDEX_BUCKET?: R2Bucket;
     /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
     BATCH_LIMITER?: RateLimit;
     /** 大きな CSV の照合 (/v1/jobs) の入力と結果の置き場 */

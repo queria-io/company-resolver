@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { open } from "static-db-builder";
 import { createProbe, type Summary } from "../src/layout-probe";
 
-import { destination } from "../src/search-spec";
+import { search } from "../src/sdb.generated";
+
+const { destination } = search;
 
 const revision = "a".repeat(64);
 const ordinary = { buckets: 1, sizes: [10], large: {} };
@@ -10,9 +12,9 @@ const plan = {
   revision,
   candidate: "b".repeat(64),
   tables: {
-    byName: ordinary,
-    byText_terms: ordinary,
-    byText_rare: { buckets: 1, sizes: [0, 25], large: { private: 1 } },
+    exact_names_byName: ordinary,
+    exact_names_byText_terms: ordinary,
+    exact_names_byText_rare: { buckets: 1, sizes: [0, 25], large: { private: 1 } },
   },
 };
 const manifest = {
@@ -34,16 +36,16 @@ async function run(
   const { reader, finish } = probe.start(log, kind);
   const db = reader({ ...manifest, revision: pin } as Parameters<typeof open>[0], destination);
   const read = async () => [];
-  await db.getMany(read, "byText_terms", ["secret", "other"]);
-  await db.get(read, "byText_terms", "secret");
+  await db.getMany(read, "exact_names_byText_terms", ["secret", "other"]);
+  await db.get(read, "exact_names_byText_terms", "secret");
   const stream = Object.assign(async () => [], { uncached: true as const });
   // Extra lookups use the same table as cached exact matches.
-  await db.get(read, "byName", "extra");
-  await db.get(read, "byName", "extra");
-  await db.get(stream, "byName", "extra");
-  await db.get(stream, "byText_rare", "private");
-  await db.get(stream, "byText_rare", "private");
-  await db.get(stream, "byText_rare", "missing");
+  await db.get(read, "exact_names_byName", "extra");
+  await db.get(read, "exact_names_byName", "extra");
+  await db.get(stream, "exact_names_byName", "extra");
+  await db.get(stream, "exact_names_byText_rare", "private");
+  await db.get(stream, "exact_names_byText_rare", "private");
+  await db.get(stream, "exact_names_byText_rare", "missing");
 
   finish();
   finish();
@@ -69,6 +71,20 @@ it("集計は20要求ごと。版違いと未完了分は含めず、単件と�
     },
   ]);
 });
+it("再利用しない読み手でも、同時に読む同じファイルは1回と数える", async () => {
+  const rows: Summary[] = [];
+  const probe = createProbe(plan, (x) => rows.push(x));
+  const stream = Object.assign(async () => [], { uncached: true as const });
+  for (let i = 0; i < 20; i++) {
+    const { reader, finish } = probe.start({ reads: 0, bytes: 0 }, "single");
+    const db = reader({ ...manifest, revision } as Parameters<typeof open>[0], destination);
+    const get = () => db.get(stream, "exact_names_byText_rare", "private");
+    await Promise.all([get(), get()]);
+    await get();
+    finish();
+  }
+  expect(rows[0]).toMatchObject({ estimatedReads: 40, estimatedBytes: 1000 });
+});
 it("集計先の失敗は検索に返さない", async () => {
   let calls = 0;
   const probe = createProbe(plan, () => {
@@ -81,7 +97,10 @@ it("集計先の失敗は検索に返さない", async () => {
 it("専用ファイルがないサイズ表を拒否する", () => {
   expect(() =>
     createProbe(
-      { ...plan, tables: { ...plan.tables, byText_rare: { ...ordinary, large: { private: 1 } } } },
+      {
+        ...plan,
+        tables: { ...plan.tables, exact_names_byText_rare: { ...ordinary, large: { private: 1 } } },
+      },
       () => {},
     ),
   ).toThrow("invalid size table");
@@ -93,18 +112,17 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
   const layout = {
     ...manifest,
     revision,
-    filtered: { byText_rare: { common: 1 } },
+    filtered: { exact_names_byText_rare: { common: 1 } },
     tables: {
       ...manifest.tables,
-      byText_rare: { ...manifest.tables.byText_rare, filterBy: "region" },
-      byText_hot: {
-        kind: "region",
+      exact_names_byText_rare: { ...manifest.tables.exact_names_byText_rare, filterBy: "region" },
+      exact_names_byText_hot: {
+        kind: "filtered",
         group: "key",
-        region: "region",
+        column: "region",
         buckets: 1,
-        algorithm: "text-hash",
         hash: "bucket[1]",
-        path: "data/byText_hot",
+        path: "data/exact_names_byText_hot",
       },
     },
   } as const;
@@ -116,8 +134,8 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
     const filter = new Set(["north"]);
     const results =
       i % 2
-        ? db.get(read, "byText_rare", "common", filter)
-        : db.getMany(read, "byText_rare", ["common"], filter);
+        ? db.get(read, "exact_names_byText_rare", "common", filter)
+        : db.getMany(read, "exact_names_byText_rare", ["common"], filter);
     expect(await results).toEqual([expected]);
     finish();
   }

@@ -185,7 +185,7 @@ export async function checkSearch(check, directory, tables, client, destination,
                 checkPrefix(baseline, result);
             else
                 checkExact(baseline, result);
-            // Keep the per-sentinel fan-out guard for batch reads across regions.
+            // Keep the per-sentinel fan-out guard for batch reads across filter values.
             if (Object.values(tables).some((t) => t.batchSize))
                 checkReads(baseline, result, sentinels, check.maxGrowth);
         }

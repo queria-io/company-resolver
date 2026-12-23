@@ -15,10 +15,11 @@ export type Partition = {
     key: string;
     buckets: number;
 } | {
-    kind: "region";
+    kind: "filtered";
     group: string;
-    region: string;
+    column: string;
     nullBucket?: boolean;
+    blankValues?: true;
     buckets: number;
 } | {
     kind: "plain";
@@ -55,7 +56,7 @@ type Part = Layout["tables"][string];
 type Parts = Map<string, Part>;
 type Features = {
     sorted?: typeof sortedReader;
-    regional?: typeof regionReader;
+    filtered?: typeof filteredReader;
 };
 export declare function open(layout: Layout, target: Target, range?: RangeRead, load?: DirectoryFiles): {
     startsWith: <T>(read: Read, name: string, prefix: string) => Promise<T[]>;
@@ -65,7 +66,7 @@ export declare function open(layout: Layout, target: Target, range?: RangeRead, 
     groups: <T>(read: Read, name: string, group: number, codes?: ReadonlySet<string>) => Promise<T[]>[];
     group: <T>(read: Read, name: string, group: number, bucket: number) => Promise<T[]>;
     bucket: (name: string, code: string) => number;
-    region: <T>(read: Read, name: string, group: number, code: string) => Promise<T[]>;
+    filterValue: <T>(read: Read, name: string, group: number, code: string) => Promise<T[]>;
 };
 export declare function openWith(features: Features, layout: Layout, target: Target, range?: RangeRead, load?: DirectoryFiles): {
     startsWith: <T>(read: Read, name: string, prefix: string) => Promise<T[]>;
@@ -75,14 +76,14 @@ export declare function openWith(features: Features, layout: Layout, target: Tar
     groups: <T>(read: Read, name: string, group: number, codes?: ReadonlySet<string>) => Promise<T[]>[];
     group: <T>(read: Read, name: string, group: number, bucket: number) => Promise<T[]>;
     bucket: (name: string, code: string) => number;
-    region: <T>(read: Read, name: string, group: number, code: string) => Promise<T[]>;
+    filterValue: <T>(read: Read, name: string, group: number, code: string) => Promise<T[]>;
 };
 export declare function sortedReader(tables: Parts, suffix: string, layout: Layout, target: Target, range?: RangeRead, load?: DirectoryFiles): {
     startsWith<T>(read: Read, name: string, prefix: string): Promise<T[]>;
 };
-export declare function regionReader(tables: Parts, suffix: string): {
+export declare function filteredReader(tables: Parts, suffix: string): {
     groups: <T>(read: Read, name: string, group: number, codes?: ReadonlySet<string>) => Promise<T[]>[];
     group: <T>(read: Read, name: string, group: number, bucket: number) => Promise<T[]>;
     bucket(name: string, code: string): number;
-    region<T>(read: Read, name: string, group: number, code: string): Promise<T[]>;
+    filterValue<T>(read: Read, name: string, group: number, code: string): Promise<T[]>;
 };

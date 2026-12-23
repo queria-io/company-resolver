@@ -29,11 +29,23 @@ const indexFixture: Plugin = {
   },
 };
 
+/** 小さな fixture では 3 法人以上に現れる語を地域検索に回す */
+const smallSearchLimit: Plugin = {
+  name: "small-search-limit",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("/src/sdb.generated.ts")) return null;
+    const limit = /unfilteredDfLimit: 10000/;
+    if (!limit.test(code)) throw Error("unfilteredDfLimit was not found");
+    return code.replace(limit, "unfilteredDfLimit: 2");
+  },
+};
+
 export default defineConfig({
-  resolve: { alias: { "./search-limits": join(import.meta.dirname, "test/search-limits.ts") } },
   test: { exclude: ["bench/**", "node_modules/**"] },
   plugins: [
     indexFixture,
+    smallSearchLimit,
     cloudflareTest({
       // cloudflare.config.ts を mode test で読む (本番と同じ互換日付とバインディング)
       config: true,

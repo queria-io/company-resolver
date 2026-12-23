@@ -14,10 +14,10 @@ if (
   !a.version ||
   !isDeepStrictEqual(a.filtered, b.filtered) ||
   a.version !== b.version ||
-  ![a, b].every((m) => [1, 3].includes(m.sdb) && /^[a-f0-9]{64}$/.test(m.revision) && !m.ranges)
+  ![a, b].every((m) => m.sdb === 4 && /^[a-f0-9]{64}$/.test(m.revision) && !m.ranges)
 )
   throw Error("Expected whole-file indexes of the same source version");
-const names = ["byName", "byText_terms", "byText_rare"];
+const names = ["exact_names_byName", "exact_names_byText_terms", "exact_names_byText_rare"];
 const plan = { revision: a.revision, candidate: b.revision, tables: {} };
 // Recompute SDB's revision so a missing shard cannot be mistaken for an empty bucket.
 function inventory(

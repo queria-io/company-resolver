@@ -7,7 +7,7 @@ export type Tables = Record<string, (Partition | {
     key: string;
     buckets: "auto";
 } | (Omit<Extract<Partition, {
-    kind: "region";
+    kind: "filtered";
 }>, "buckets"> & {
     buckets: "auto";
 })) & {
@@ -22,6 +22,7 @@ export type Tables = Record<string, (Partition | {
         column: string;
         max: number;
     };
+    blankValues?: true;
     filterBy?: string;
 }>;
 export declare function layoutOf(tables: Tables, version: string, target: Target, resolveCount?: (name: string) => number): Layout;

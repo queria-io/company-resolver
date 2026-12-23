@@ -20,7 +20,11 @@ export type Summary = ReturnType<typeof empty> & {
 export function createProbe(plan: Plan, emit: (value: Summary) => void) {
   if (![plan.revision, plan.candidate].every((r) => /^[a-f0-9]{64}$/.test(r)))
     throw Error("invalid revision");
-  for (const name of ["byName", "byText_terms", "byText_rare"]) {
+  for (const name of [
+    "exact_names_byName",
+    "exact_names_byText_terms",
+    "exact_names_byText_rare",
+  ]) {
     const table = plan.tables[name];
     if (
       !table ||
@@ -41,6 +45,8 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
     start(log: AssetLog, kind: Kind) {
       const measured = (log.measured = { reads: 0, bytes: 0 });
       const kept = new Set<string>();
+      // Uncached lookups running together share one read of the same file.
+      const active = new Set<string>();
       let bytes = 0,
         reads = 0,
         valid = true,
@@ -51,13 +57,14 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
         keys: readonly string[],
         filtered?: Record<string, number>,
       ) {
-        if (!valid) return;
+        const added: string[] = [];
+        if (!valid) return added;
         const table = plan.tables[name];
         if (!table) {
           valid = false;
-          return;
+          return added;
         }
-        const seen = load.uncached ? new Set<string>() : kept;
+        const seen = load.uncached ? active : kept;
         for (const key of keys) {
           // Unchanged region files already contribute their measured cost.
           if (typeof filtered?.[key] === "number") continue;
@@ -66,12 +73,21 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
           const id = name + "/" + part;
           if (seen.has(id)) continue;
           seen.add(id);
+          if (load.uncached) added.push(id);
           const size = table.sizes[part];
           // A missing hash bucket has the same zero cost as a missing asset.
           if (size) {
             bytes += size;
             reads++;
           }
+        }
+        return added;
+      }
+      async function release<T>(pending: Promise<T>, ids: readonly string[]) {
+        try {
+          return await pending;
+        } finally {
+          for (const id of ids) active.delete(id);
         }
       }
 
@@ -84,8 +100,8 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
         return {
           ...index,
           get<T>(load: Read, name: string, key: string, filters?: ReadonlySet<string>) {
-            count(load, name, [key], args[0].filtered?.[name]);
-            return index.get<T>(load, name, key, filters);
+            const ids = count(load, name, [key], args[0].filtered?.[name]);
+            return release(index.get<T>(load, name, key, filters), ids);
           },
           getMany<T>(
             load: Read,
@@ -93,8 +109,8 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
             keys: readonly string[],
             filters?: ReadonlySet<string>,
           ) {
-            count(load, name, keys, args[0].filtered?.[name]);
-            return index.getMany<T>(load, name, keys, filters);
+            const ids = count(load, name, keys, args[0].filtered?.[name]);
+            return release(index.getMany<T>(load, name, keys, filters), ids);
           },
         };
       };

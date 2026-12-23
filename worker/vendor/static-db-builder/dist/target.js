@@ -1,4 +1,4 @@
-import { identifier } from "./planner/layout.js";
+import { fileName } from "./planner/layout.js";
 export const workersAssets = Object.freeze({
     delivery: "bundled",
     maxFiles: 100_000,
@@ -58,7 +58,7 @@ export function prefix(target) {
     return target.path;
 }
 export function location(target, name) {
-    return prefix(target) + "/" + identifier(name);
+    return prefix(target) + "/" + fileName(name);
 }
 export function assertReadable(target, layout) {
     const format = layout.format ?? "parquet";

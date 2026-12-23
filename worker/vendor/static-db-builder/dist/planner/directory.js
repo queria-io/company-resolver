@@ -1,11 +1,11 @@
-import { identifier } from "./layout.js";
+import { fileName } from "./layout.js";
 import { prefix } from "../target.js";
 export function directoryName(target, name, page) {
     const tag = "version" in target.pin
         ? "v" +
             Array.from(new TextEncoder().encode(target.pin.version), (b) => b.toString(16).padStart(2, "0")).join("")
         : "bundled";
-    return target.manifest + "." + tag + "." + identifier(name) + "." + page + ".json";
+    return target.manifest + "." + tag + "." + fileName(name) + "." + page + ".json";
 }
 export function directoryPath(target, name, page) {
     return prefix(target) + "/" + directoryName(target, name, page);

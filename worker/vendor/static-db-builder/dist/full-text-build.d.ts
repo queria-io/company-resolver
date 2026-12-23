@@ -1,8 +1,8 @@
 import type { DuckDBConnection } from "@duckdb/node-api";
 type TextSource = {
     key: string;
-    id: string;
-    filterBy: string;
+    id?: string;
+    filterBy?: string;
     documents?: number;
     projection?: readonly string[];
 };

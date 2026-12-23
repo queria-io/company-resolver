@@ -1,6 +1,8 @@
-import { destination, config } from "./search-spec.ts";
-import type { Target, open } from "static-db-builder";
+import { search } from "./sdb.generated.ts";
+import type { open } from "static-db-builder";
 import { createClient, loadManifest, type Manifest } from "static-db-builder/client";
+
+const { destination } = search;
 
 /** パスのファイルの中身。無ければ null */
 export type Files = (path: string) => Promise<ArrayBuffer | null>;
@@ -22,23 +24,9 @@ export const assetFiles =
     return res.arrayBuffer();
   };
 
-export type IndexEnv = { ASSETS: Fetcher; INDEX_BUCKET?: R2Bucket };
+export type IndexEnv = { ASSETS: Fetcher };
 
-export function indexFiles(env: IndexEnv, target: Target = destination): Files {
-  if (target.host === "workers-assets") return assetFiles(env.ASSETS);
-  const bucket = env.INDEX_BUCKET;
-  if (
-    !bucket ||
-    !("version" in target.pin) ||
-    !target.path.split("/").includes(target.pin.version)
-  ) {
-    throw new Error("R2 requires INDEX_BUCKET and a versioned index path");
-  }
-  return async (path) => {
-    const object = await bucket.get(path);
-    return object ? object.arrayBuffer() : null;
-  };
-}
+export const indexFiles = (env: IndexEnv): Files => assetFiles(env.ASSETS);
 
 let cached: Manifest | undefined;
 export async function loadIndex(files: Files): Promise<Manifest> {
@@ -53,7 +41,7 @@ export async function database(
 ) {
   manifest ??= await loadIndex(files);
   const client = await createClient(
-    { ...config, reader },
+    { ...search, reader },
     {
       files,
       manifest,
@@ -62,8 +50,8 @@ export async function database(
         log.bytes += n;
         if (
           log.measured &&
-          ["byName", "byText_terms", "byText_rare"].some((name) =>
-            path.startsWith(manifest.tables[name].path + "/"),
+          ["exact_names_byName", "exact_names_byText_terms", "exact_names_byText_rare"].some(
+            (name) => path.startsWith(manifest.tables[name].path + "/"),
           )
         ) {
           log.measured.reads++;
