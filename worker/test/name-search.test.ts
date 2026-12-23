@@ -63,6 +63,23 @@ it("全国では累積文書数が上限ちょうどまでの語を、市区町�
   expect(found.queryScore).toBe(3);
 });
 
+it("一致度は、その行に一致した語だけの IDF を足した値になる", async () => {
+  const terms = [
+    { text: "a", df: 1, idf: 5 },
+    { text: "b", df: 1, idf: 2 },
+  ];
+  const index = {
+    terms: async () => [...terms],
+    matches: async () => [
+      { row: rowOf("1"), terms },
+      { row: rowOf("2"), terms: [terms[1]] },
+    ],
+  } as unknown as Client["exact_names"]["byText"];
+  const found = await nameCandidates(index, "", { cities: [], former: true });
+  expect(found.unfiltered.map((hit) => hit.score)).toEqual([7, 2]);
+  expect(found.queryScore).toBe(7);
+});
+
 it("市区町村が無ければ全国の候補を使い、former が false なら旧商号の行を除く", async () => {
   const { index } = fakeIndex({ a: 1 });
   const found = await nameCandidates(index, "", { cities: [], former: false });

@@ -28,7 +28,10 @@ const plan = { revision: a.revision, candidate: b.revision, tables: {} };
 // Recompute SDB's revision so a missing shard cannot be mistaken for an empty bucket.
 function inventory(dir, { revision, created_at, bytes: _bytes, files: _files, ...manifest }) {
   const sizes = new Map();
-  const audit = scan(dir, "version.json", (_, path, data) => sizes.set(path, data.length));
+  const audit = scan(dir, "version.json", (path, data) => {
+    sizes.set(path, data.length);
+    return null;
+  });
   const digest = createHash("sha256").update(JSON.stringify({ manifest, created_at }));
   for (const path of [...audit.inventory.keys()].sort())
     digest.update(path + "\0" + audit.inventory.get(path));
