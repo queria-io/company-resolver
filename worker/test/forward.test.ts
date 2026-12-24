@@ -43,11 +43,11 @@ describe("/v1/forward", () => {
         via: "single",
         by: "exact",
         status: "matched",
-        name_length: 4,
-        cities: ["131016"],
+        short: true,
+        city: true,
       },
     ]);
-    expect(lines.join("")).not.toMatch(/クエリア|紀尾井町/);
+    expect(lines.join("")).not.toMatch(/クエリア|紀尾井町|13101/);
   });
 
   it("住所が無く同じ商号が複数あれば ambiguous で、その数を返す", async () => {

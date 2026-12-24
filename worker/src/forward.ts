@@ -63,18 +63,21 @@ export type Candidate = {
 
 export type Status = "matched" | "ambiguous" | "candidates" | "not_found";
 
+/** この文字数までの商号は、近い商号の索引で語をすべて引く */
+const SHORT_NAME = 9;
+
 /**
- * 問い合わせの種類。どの索引で答えが決まるかの割合を数えるために記録する。
- * 入力した名前と住所は含めない (名前は長さ、住所は読み取れた市区町村コードだけ)
+ * 問い合わせの処理の種類。どの索引で答えが決まるかの割合を数えるために記録する。
+ * 入力した名前と住所、読み取れた市区町村、返した結果は含めない
  */
 export type QueryKind = {
   /** exact: 商号が同じ法人だけで答えた。text: 近い商号の索引も読んだ */
   by: "exact" | "text";
   status: Status;
-  /** 法人格を除いた商号の文字数 */
-  name_length: number;
-  /** 住所から読み取れた市区町村コード (3 つまで) */
-  cities: string[];
+  /** 法人格を除いた商号が SHORT_NAME 文字以下か */
+  short: boolean;
+  /** 住所から市区町村を読み取れたか */
+  city: boolean;
 };
 
 export type Answer = {
@@ -593,8 +596,8 @@ export const forwardMany = async (
     const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
       by,
       status,
-      name_length: Array.from(q.core).length,
-      cities: [...q.cityCodes].sort().slice(0, 3),
+      short: Array.from(q.core).length <= SHORT_NAME,
+      city: q.cityCodes.size > 0,
     });
     if (found) {
       note?.(kind("exact", found.status));

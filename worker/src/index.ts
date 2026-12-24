@@ -137,7 +137,7 @@ const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
   c.header("X-Asset-Bytes", String(log.bytes));
 };
 
-/** 問い合わせの種類をログに書く。入力した名前と住所は書かない */
+/** 問い合わせの処理の種類をログに書く。入力した名前と住所、返した結果は書かない */
 const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
   console.log(JSON.stringify({ forward: true, via, ...kind }));
 
