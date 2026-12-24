@@ -6,6 +6,7 @@
 import { type Client } from "./assets";
 import { type City, forward } from "./forward";
 import { kanaKey } from "./normalize";
+import { perVersion } from "./per-version";
 
 /** 返す候補の数の上限。dbt_project.yml の autocomplete_top と同じ値 */
 export const MAX_LIMIT = 20;
@@ -40,19 +41,11 @@ export type Suggestion = {
   evidence: { name: string } | { furigana: "exact" | "prefix" };
 };
 
-let cachedDense: Set<string> | null = null;
-
-/**
- * 法人の多い接頭辞 (約 1 万個)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
- * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
- * 決着しない)。失敗したときは覚えない (次の問い合わせで読み直す)
- */
-const loadDense = async (read: Client): Promise<Set<string>> => {
-  if (cachedDense) return cachedDense;
+/** 法人の多い接頭辞 (約 1 万個)。索引のバージョンごとに 1 回だけ読む */
+const loadDense = perVersion(async (read: Client): Promise<Set<string>> => {
   const rows = await read.autocomplete_dense_prefixes.all();
-  cachedDense = new Set(rows.map((r) => r.prefix));
-  return cachedDense;
-};
+  return new Set(rows.map((r) => r.prefix));
+});
 
 /** 前方一致した文字列の短い順、商号が先、法人番号の順 (autocomplete_top_candidates の rank・autocomplete_leaf_candidates の並びと同じ) */
 const byLength = (a: Row, b: Row) =>

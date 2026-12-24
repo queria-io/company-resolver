@@ -10,7 +10,8 @@
     "build": "pnpm build:data",
     "build:data": "sdb build",
     "deploy": "pnpm build && cf deploy",
-    "deploy:stg": "pnpm build && cf deploy --mode stg",
+    "deploy:stg": "cf deploy --mode stg",
+    "index:stg": "SDB_HOST=r2 sdb deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "oxlint && oxfmt --check .",
@@ -21,7 +22,7 @@
     "@queria-io/fdl": "^0.32.0",
     "hono": "^4.13.14",
     "hyparquet": "^1.32.0",
-    "static-db-builder": "0.5.1",
+    "static-db-builder": "0.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,13 +1,14 @@
 // The build reads only the released index, never a candidate in the build directory.
-type ReleaseEnv = { ASSETS: Fetcher; SDB_PUBLISHED_TOKEN?: string };
+type ReleaseEnv = { ASSETS?: Fetcher; SDB_PUBLISHED_TOKEN?: string };
 const headers = { "Cache-Control": "private, no-store" };
 const reject = (status: number) => new Response(null, { status, headers });
 
 export async function publishedFile(request: Request, env: ReleaseEnv) {
-  const token = env.SDB_PUBLISHED_TOKEN;
+  const { ASSETS, SDB_PUBLISHED_TOKEN: token } = env;
   const path = new URL(request.url).pathname.slice("/_sdb/".length);
   if (
     !token ||
+    !ASSETS ||
     request.method !== "GET" ||
     !/^data\/(version\.json|parquet\/[a-zA-Z0-9_-]+(?:\/\d+){0,2}\.parquet)$/.test(path)
   )
@@ -17,7 +18,7 @@ export async function publishedFile(request: Request, env: ReleaseEnv) {
   const expected = encoder.encode("Bearer " + token);
   if (auth.length !== expected.length || !crypto.subtle.timingSafeEqual(auth, expected))
     return reject(404);
-  const asset = (key: string) => env.ASSETS.fetch(new Request("https://assets.local/" + key));
+  const asset = (key: string) => ASSETS.fetch(new Request("https://assets.local/" + key));
   const manifest = await asset("data/version.json");
   if (manifest.status !== 200) return reject(503);
   const body = await manifest.text();

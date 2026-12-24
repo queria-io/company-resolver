@@ -4,7 +4,14 @@
 // - チャンクのメッセージ: 正引きして結果のチャンクを R2 に置き、セグメントのチャンクがそろえば結果のセグメントに連結する
 // 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
 // 結果は結果のセグメントを順に連結して返す
-import { type AssetLog, type IndexEnv, indexFiles, loadIndex, database } from "./assets";
+import {
+  type AssetLog,
+  type Files,
+  type IndexEnv,
+  indexFiles,
+  loadIndex,
+  database,
+} from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
@@ -429,7 +436,16 @@ const completeSegment = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: num
   });
 };
 
-// 一時的な読取失敗と区別し、別の版で残りだけを処理したり、DLQ で error 行にしない。
+/**
+ * ジョブの照合に使う目録。索引が R2 にあるときは、この isolate が前のバージョンを覚えていることがあるので、
+ * ジョブのバージョンと違えば使用中のものを確かめ直す (古い isolate がジョブをやり直させないため)
+ */
+async function manifestFor(files: Files, job: Job) {
+  const manifest = await loadIndex(files);
+  return manifest.revision === job.revision ? manifest : loadIndex(files, { latest: true });
+}
+
+// 一時的な読取失敗と区別し、別のバージョンで残りだけを処理したり、DLQ で error 行にしない。
 async function restartIfChanged(
   env: JobEnv,
   { job, etag }: Snapshot,
@@ -483,7 +499,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
   const { job } = snapshot;
   const { id, segment, chunk } = task;
   const files = indexFiles(env);
-  const manifest = await loadIndex(files);
+  const manifest = await manifestFor(files, job);
   if (await restartIfChanged(env, snapshot, manifest, segment, chunk)) return;
   const rows = await chunkRows(env, job, segment, chunk);
   // 入力が無いときは失敗にする (やり直しを使い切ると dead letter のキューで行を error にする)
@@ -545,7 +561,7 @@ export const failMessage = async (env: JobEnv, message: JobMessage): Promise<voi
     await restartIfChanged(
       env,
       snapshot,
-      await loadIndex(indexFiles(env)),
+      await manifestFor(indexFiles(env), job),
       message.segment,
       message.kind === "chunk" ? message.chunk : undefined,
     )

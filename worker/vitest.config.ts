@@ -54,7 +54,7 @@ export default defineConfig({
       miniflare: {
         // 本番は data.queria.io を GATEWAY で読む。テストは DATA_URL を空にして R2 の DATA を読む
         bindings: { DATA_SOURCE: "fixture/manifest.json", DATA_URL: "" },
-        r2Buckets: ["DATA"],
+        r2Buckets: ["DATA", "TEST_INDEX"],
         serviceBindings: { GATEWAY: () => new Response(null, { status: 404 }) },
         // 本番は queria.io の照合の Worker。テストはすべての呼び出しを Pro のキーとして通す
         // (断る場合は test/keys.test.ts が KEYS を差し替えて試す)

@@ -39,7 +39,9 @@ import { DOCS_HTML, openapi } from "./openapi";
 export type Env = DataEnv &
   ApiBindings & {
     /** 正引きと逆引きの索引。Worker と一緒にデプロイした静的アセット (sdb build が public/data/ に置く) */
-    ASSETS: Fetcher;
+    ASSETS?: Fetcher;
+    /** 正引きと逆引きの索引を置いた R2 (sdb deploy)。あれば ASSETS の代わりに読む */
+    INDEX?: R2Bucket;
     SDB_PUBLISHED_TOKEN?: string;
     LAYOUT_METRICS?: AnalyticsEngineDataset;
     /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
@@ -101,7 +103,7 @@ const inputOf = (name: unknown, address: unknown, limit: unknown): Input | strin
   return { name: name.trim(), address: address?.trim() || undefined, limit: n };
 };
 
-/** 静的アセットの索引を読む口と、読んだファイルの数・量 */
+/** 索引を読む口と、読んだファイルの数・量 */
 const probe = "revision" in plan ? createProbe(plan as Plan, () => {}) : undefined;
 const assets = async (env: Env, kind?: "single" | "batch") => {
   const log: AssetLog = { reads: 0, bytes: 0 };
@@ -252,7 +254,7 @@ app.post("/v1/jobs", async (c) => {
   if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
-  const { version, revision } = await loadIndex(indexFiles(c.env));
+  const { version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
   const job = await createJob(c.env, body, {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",
