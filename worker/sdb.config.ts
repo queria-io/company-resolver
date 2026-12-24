@@ -7,7 +7,8 @@ import { searchCheck } from "./scripts/check-search.ts";
 import { withCompanies } from "./scripts/company-source.ts";
 import { nameSearch } from "./src/name-search.ts";
 
-const target = { host: workersAssets(), path: "data", manifest: "version.json" };
+const host = workersAssets({ directory: "./public/data" });
+const manifest = "version.json";
 
 export default {
   source: withCompanies(
@@ -39,7 +40,8 @@ export default {
     // 法人番号から法人を引く (/v1/reverse)
     companies: { byNumber: exact("legal_entity_number") },
   },
-  ...target,
+  host,
+  manifest,
   check: searchCheck(
     process.env.SDB_INITIAL_BUILD === "1"
       ? null
@@ -49,7 +51,7 @@ export default {
             process.env.SDB_PUBLISHED_ORIGIN ?? "https://company-resolver.queria.io/",
           ),
           process.env.SDB_PUBLISHED_TOKEN ?? "",
-          { ...target, pin: { bundled: true } },
+          { host, path: "data", manifest, pin: { bundled: true } },
         ),
   ),
 } satisfies Config<{ name: string; address?: string | null }>;

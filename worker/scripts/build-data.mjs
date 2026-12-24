@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import "tsx/esm";
 import { buildProject, describeSource } from "static-db-builder/build";
 import { fdl } from "static-db-builder/source/fdl";
@@ -25,7 +26,7 @@ const [arg, catalog, outDir] = process.argv.slice(2);
 if (arg === "--catalog") {
   if (!catalog || !outDir) throw Error("expected --catalog <input> <output>");
   config.source = withCompanies(local(catalog, "019a3c4e-0000-7000-8000-000000000000"));
-  config.outDir = outDir;
+  config.host = { ...config.host, directory: join(outDir, "data") };
   config.check = false;
 } else if (arg) {
   config.source = withCompanies(fdl(arg, { version: process.env.SDB_FDL_VERSION }));
