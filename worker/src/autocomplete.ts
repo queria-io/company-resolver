@@ -123,8 +123,8 @@ export const autocomplete = async (
   });
   if (prefixed.length >= limit) return prefixed;
   const seen = new Set(prefixed.map((s) => s.legal_entity_number));
-  const { candidates } = await forward(read, cities, { name, limit });
-  const filled = candidates
+  const { results } = await forward(read, cities, { name, limit });
+  const filled = results
     .filter((c) => !seen.has(c.legal_entity_number))
     .map((c): Suggestion => ({
       legal_entity_number: c.legal_entity_number,

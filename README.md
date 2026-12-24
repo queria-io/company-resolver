@@ -23,6 +23,14 @@
 
 10 万行までの CSV は、ジョブとして非同期に照合し、入力の列に法人番号と照合の結果を追加した CSV を返す。
 
+## API の応答
+
+`GET /v1/forward` と `GET /v1/autocomplete` は候補を `results` に返します。`limit` の既定は 10 件、上限は 20 件です。
+
+`/v1/forward/batch` は、入力と同じ順に単件の正引きと同じ応答を `results` に並べます。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。
+
+JSON の出典は本文の `source` にあり、索引のバージョンは `source.version` で確認できます。CSV の結果では `X-Data-Version` ヘッダーで確認できます。未定義のクエリパラメータや POST の JSON のキーを指定すると、入れ子のキーも含めて HTTP 400（`invalid_request`）を返します。
+
 ## 使うデータ
 
 公開・再配布・商用利用が可能な公的データだけを使う。

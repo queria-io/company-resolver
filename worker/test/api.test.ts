@@ -16,13 +16,48 @@ describe("API の共通の決めごと", () => {
       ["/v1/autocomplete?name=クエリア", `${HOUJIN_ATTRIBUTION} / ${EDINET_ATTRIBUTION}`],
     ] as const;
     for (const [url, attribution] of cases) {
-      const body = (await (await app.request(url, {}, env)).json()) as { source: unknown };
+      const res = await app.request(url, {}, env);
+      expect(res.headers.has("X-Data-Version")).toBe(false);
+      const body = (await res.json()) as { source: unknown };
       expect(body.source).toEqual({
         dataset: "queria/company_resolver",
         version: LOCAL,
         attribution,
       });
     }
+  });
+
+  it.each([
+    "/v1/forward?name=クエリア",
+    "/v1/forward/batch?name=クエリア",
+    "/v1/autocomplete?name=クエリア",
+    "/v1/reverse?legal_entity_number=1180301018771",
+    "/v1/securities/7203?country=JP",
+    "/v1/jobs/example?key=test",
+    "/v1/jobs/example/result?key=test",
+  ])("GET の未知のパラメータを拒否する (%s)", async (url) => {
+    const res = await app.request(`${url}&limt=1`, {}, env);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: { code: "invalid_request", message: "Unknown parameter: limt" },
+    });
+  });
+
+  it.each(["/v1/forward/batch", "/v1/jobs"])("POST の未知のクエリを拒否する (%s)", async (url) => {
+    const res = await app.request(`${url}?limt=1`, { method: "POST" }, env);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: { code: "invalid_request", message: "Unknown parameter: limt" },
+    });
+  });
+
+  it("候補の検索では key と session を受け付ける", async () => {
+    const res = await app.request(
+      "/v1/autocomplete?name=クエリア&key=test&session=abcdefgh",
+      {},
+      env,
+    );
+    expect(res.status).toBe(200);
   });
 
   it("エラーは code と message を返し、無いパスも JSON の not_found にする", async () => {
