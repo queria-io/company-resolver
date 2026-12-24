@@ -3,8 +3,8 @@
 usage (リポジトリの直下で): uv run python worker/test/make-fixture.py
 
 本番と同じ dbt のモデルを、法人番号と適格請求書発行事業者のデータセットの代わりに手元のカタログ (下の架空の法人) に向けて流す。
-- 逆引き: Parquet と、そのファイルの一覧 test/fixture/manifest.json (Worker は目録から読む。src/source.ts)
-- 正引き: 静的アセットに置くファイル test/fixture/assets/ (本番と同じく scripts/build-data.mjs が分けて置く)
+- 証券コード: Parquet と、そのファイルの一覧 test/fixture/manifest.json (Worker は目録から読む。src/source.ts)
+- 正引きと逆引き: 静的アセットに置くファイル test/fixture/assets/ (本番と同じく scripts/build-data.mjs が分けて置く)
 法人は架空のもの。並びと規則を試すために、同じ商号を別の市区町村に置いている
 """
 import json
@@ -225,17 +225,19 @@ def main() -> None:
         subprocess.run(
             ["pnpm", "exec", "oxfmt", "test/fixture/assets/data/version.json"], cwd=ROOT / "worker", check=True
         )
-        # 正引きの表は assets/ に分けて置いたので、dbt が書いたファイルは残さない
+        # 正引きと逆引きの表は assets/ に分けて置いたので、dbt が書いたファイルは残さない
         shutil.rmtree(FIXTURE / "forward")
+        for path in (FIXTURE / "reverse").glob("companies*"):
+            shutil.rmtree(path)
 
 
 def write_manifest(con: duckdb.DuckDBPyConnection) -> None:
-    """逆引きの表のファイルの一覧 (FIXTURE からの相対パス) を書く"""
+    """証券コードの表のファイルの一覧 (FIXTURE からの相対パス) を書く"""
     def files(table: str) -> list[str]:
         rows = con.execute(f"SELECT data_file FROM ducklake_list_files('c', '{table}', schema => 'reverse')").fetchall()
         return sorted(Path(f).resolve().relative_to(FIXTURE.resolve()).as_posix() for (f,) in rows)
 
-    manifest = {"version": "019a3c4e-0000-7000-8000-000000000000", "tables": {"reverse.companies": files("companies"), "reverse.securities": files("securities")}}
+    manifest = {"version": "019a3c4e-0000-7000-8000-000000000000", "tables": {"reverse.securities": files("securities")}}
     (FIXTURE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 

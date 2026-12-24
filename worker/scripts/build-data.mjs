@@ -1,19 +1,34 @@
 import "tsx/esm";
-import { buildProject } from "static-db-builder/build";
+import { buildProject, describeSource } from "static-db-builder/build";
 import { fdl } from "static-db-builder/source/fdl";
 
 const { default: settings } = await import("../sdb.config.ts");
+const { withCompanies } = await import("./company-source.ts");
+
+/** 手元の DuckLake のカタログの、schema の表 */
+const local = (catalog, version) => ({
+  async snapshot({ db, schema, table, requested }) {
+    await db.run(`ATTACH '${catalog.replaceAll("'", "''")}' AS c (READ_ONLY)`);
+    const tables = {};
+    for (const name of new Set([table, ...requested])) {
+      const relation = `c."${schema}"."${name}"`;
+      tables[name] = { relation, schema: await describeSource(db, relation) };
+    }
+    return { version, primary: table, tables };
+  },
+});
+
 const config = { ...settings };
 const [arg, catalog, outDir] = process.argv.slice(2);
 
 // --catalog builds an isolated local fixture. Never fall back to the public output.
 if (arg === "--catalog") {
   if (!catalog || !outDir) throw Error("expected --catalog <input> <output>");
-  config.source = { catalog, version: "019a3c4e-0000-7000-8000-000000000000" };
+  config.source = withCompanies(local(catalog, "019a3c4e-0000-7000-8000-000000000000"));
   config.outDir = outDir;
   config.check = false;
 } else if (arg) {
-  config.source = fdl(arg, { version: process.env.SDB_FDL_VERSION });
+  config.source = withCompanies(fdl(arg, { version: process.env.SDB_FDL_VERSION }));
 }
 
 const { count, bytes } = await buildProject(config);

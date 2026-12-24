@@ -199,9 +199,9 @@ const schemas = {
     properties: {
       legal_entity_number: str("法人番号 (13 桁)"),
       status: { type: "string", enum: ["active", "closed"] },
-      name: str("商号"),
+      name: nstr("商号。国税庁のデータに無い法人は null"),
       furigana: nstr(),
-      kind: str("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
+      kind: nstr("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
       postal_code: nstr("本店所在地の郵便番号 (7 桁)"),
       prefecture: nstr(),
       city: nstr(),

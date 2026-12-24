@@ -17,7 +17,7 @@ const dataset = (prefix: string, table: object): StoreAt => {
       tables: { bytes: 0, sha256: "" },
     }),
     [`${prefix}versions/${ID}/tables.json`]: JSON.stringify({
-      tables: { "reverse.companies": table },
+      tables: { "reverse.securities": table },
     }),
   };
   const bucket = {
@@ -28,14 +28,12 @@ const dataset = (prefix: string, table: object): StoreAt => {
 
 describe("loadIndex", () => {
   it("main が指すバージョンの tables.json からファイルを引く", async () => {
-    const files = [{ path: "reverse/companies/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
-    expect(
-      await loadIndex(dataset("r/", { files }), "r/", { followMain: true, waitUntil: () => {} }),
-    ).toMatchObject({
+    const files = [{ path: "reverse/securities/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
+    expect(await loadIndex(dataset("r/", { files }), "r/", () => {})).toMatchObject({
       version: ID,
       tables: {
-        "reverse.companies": [
-          { key: "tables/reverse/companies/a.parquet", rows: 1, bytes: 10, footerBytes: 2 },
+        "reverse.securities": [
+          { key: "tables/reverse/securities/a.parquet", rows: 1, bytes: 10, footerBytes: 2 },
         ],
       },
     });
@@ -44,9 +42,9 @@ describe("loadIndex", () => {
   it("削除ファイルも引く (読むときに削除した行を除く)", async () => {
     const deletes = { path: "d.parquet", rows: 1, bytes: 1 };
     const files = [{ path: "a.parquet", rows: 1, bytes: 10, deletes }];
-    expect(await loadIndex(dataset("s/", { files }), "s/", { version: ID })).toMatchObject({
+    expect(await loadIndex(dataset("s/", { files }), "s/", () => {})).toMatchObject({
       tables: {
-        "reverse.companies": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
+        "reverse.securities": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
       },
     });
   });

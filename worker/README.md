@@ -1,6 +1,6 @@
 # Worker
 
-法人名寄せ API（https://company-resolver.queria.io）。Cloudflare Workers で動く。正引きの索引は Worker と一緒にデプロイする静的アセットに、逆引きの索引は Queria のデータセット queria/company_resolver の Parquet を data.queria.io から読む（どちらも Queria のデータセットから作る）。照合の規則は [../DESIGN.md](../DESIGN.md)。
+法人名寄せ API（https://company-resolver.queria.io）。Cloudflare Workers で動く。正引きと逆引きの索引は Worker と一緒にデプロイする静的アセットから、証券コードの表は Queria のデータセット queria/company_resolver の Parquet を data.queria.io から読む（どちらも Queria のデータセットから作る）。照合の規則は [../DESIGN.md](../DESIGN.md)。
 
 正引きは企業名（と住所）から法人番号の候補を返す。
 
@@ -25,7 +25,7 @@ POST /v1/forward/batch
 GET /v1/reverse?legal_entity_number=1180301018771
 ```
 
-ヘッダーの `X-R2-Reads`・`X-R2-Bytes` は、その問い合わせで R2 から読んだ回数とバイト数。
+ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` は、その問い合わせで静的アセットから読んだファイルの数とバイト数。
 
 候補の検索は商号の途中までの入力から、前方一致する現存の法人を返す。平仮名・片仮名のフリガナでも引ける。`limit` は 1〜20（既定 10）。応答の `candidates` は法人番号・商号・フリガナ・都道府県・市区町村・丁目番地等（`street_number`）・local_government_code と `evidence`（`{"name": "exact" | "prefix"}` か `{"furigana": ...}`）。前方一致する法人が `limit` に足りなければ、正引きの候補で埋める（`evidence.name` は正引きの値、フリガナと丁目番地等は `null`、旧商号と照合した候補は `former_name`）。並べ方は ../DESIGN.md の「候補の検索」。
 
@@ -65,7 +65,7 @@ API のバージョンは仕様書の `info.version`（今は `0.1.0`）。セ�
 
 リポジトリの直下の dbt のデータセット（Queria の `company_resolver`）。毎日 `.github/workflows/sync.yml` が法人番号のデータセット（`houjin_bangou`）と適格請求書発行事業者のデータセット（`invoice_issuers`、逆引きの `invoice` だけ）、EDINET のデータセット（`edinet`、候補の検索の並べ方に使う提出者と資本金だけ）から作り直す。
 
-### 正引き（静的アセット）
+### 正引きと逆引き（静的アセット）
 
 [sdb.config.ts](sdb.config.ts) に、入力版の取得方法、検索する表と列、出力先、検索検査をまとめる。`pnpm exec sdb build` が `public/` のファイルと、Worker が読み込む [src/sdb.generated.ts](src/sdb.generated.ts) を作る。生成されたファイルは編集せず、Git に入れる。入力の列や型が変わるとビルドが止まるので、内容を確認してから `pnpm exec sdb build --update` で受け入れる。検索検査の入力例は [scripts/check-search.ts](scripts/check-search.ts) で指定する。
 
@@ -98,23 +98,26 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 | `autocomplete_dense_prefixes_all` | `data/parquet/autocomplete_dense_prefixes_all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
 | `autocomplete_top_candidates_byPrefix` | `data/parquet/autocomplete_top_candidates_byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |
 | `autocomplete_leaf_candidates_byLeaf` | `data/parquet/autocomplete_leaf_candidates_byLeaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。分割数は目録を参照 |
+| `companies_byNumber` | `data/parquet/companies_byNumber/{shard}.parquet` | 法人番号ごとの、今の状態・旧商号・旧所在地・適格請求書発行事業者の登録。分割数は目録を参照 |
 | `public_bodies_all` | `data/parquet/public_bodies_all.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
 
 補完では、よく使う短い接頭辞で全候補を読まずに済むよう、dbt が接頭辞一覧と順位付き候補、その他の候補を前計算する。Worker の [autocomplete.ts](src/autocomplete.ts) が一覧を読み、接頭辞に応じて上位候補か残りの候補を引く。sdb.config.ts に `all` と `exact` で対応する表と列を指定すると、候補表の分割数は圧縮後の推定容量とファイル枠で決まる。町字番号は `src/normalize.ts` の `townOf` と生成側の式を合わせる。地域の分割に使う Iceberg のハッシュとは独立している。
 
 完全一致で決まらない場合は文書頻度の低い順に最大8語を使い、住所があれば地域の候補も読む。商号が同じ法人は全国の候補に加える。一括照合では完全一致と辞書の読み取りを共有する。全国で探す上限を変えると地域分割する語も変わるため、索引を再生成して読取予算を再確認する。
 
+逆引きは法人番号のハッシュで分けた `companies_byNumber` のファイルを 1 つだけ読む。元の表は `reverse.companies` で、[scripts/company-source.ts](scripts/company-source.ts) が旧商号・旧所在地・インボイスの列を JSON の文字列にして SDB に渡し、[src/reverse.ts](src/reverse.ts) が応答の形に戻す。正引きと同じ版を使うので、ジョブも同じ索引から候補の 1 位の法人を引く。
+
 データセットの main が進んだら、Worker をビルドし直してデプロイする（下のデプロイ）。
 
-### 逆引き（data.queria.io）
+### 証券コード（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、同梱の `manifest.version` で固定した FDL バージョンの `tables.json` から、`reverse.companies` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/reverse.ts`・`src/lookup.ts`）。法人番号からの逆引きでは毎回（ジョブではチャンクごとに）readVersion で版を開き、期限切れや取り下げ時は main に戻さず失敗する。通常の読取失敗で再試行を使い切った行は error になる。証券コード検索だけは従来通り main を追う。ジョブも結果の郵便番号・丁目番地等・インボイスの列のために、候補の 1 位の法人を同じ方法で引く。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。`shard`（法人番号の下 3 桁）ごとにファイルを分け、法人番号の順に並べ、行グループは 2,048 行。版の取得（fdl.json・version.json・expired.json・tables.json）を除き、逆引きは `company` のフッターと行グループの 2 回読む。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で同じファイルを 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の main が指すバージョンの `tables.json` から `reverse.securities` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 
 ```bash
-pnpm build:data  # 正引きの索引を public/data/ に置く (データセットの main から)
-pnpm test        # vitest (Workers ランタイム)。索引は test/fixture/ (リポジトリの直下で uv run python worker/test/make-fixture.py)。正引きは test/fixture/assets/ を静的アセットとして読む
+pnpm build:data  # 正引きと逆引きの索引を public/data/ に置く (データセットの main から)
+pnpm test        # vitest (Workers ランタイム)。索引は test/fixture/ (リポジトリの直下で uv run python worker/test/make-fixture.py)。正引きと逆引きは test/fixture/assets/ を静的アセットとして読む
 pnpm typecheck
 pnpm check       # oxlint + oxfmt --check
 pnpm tsx bench/run.ts <queries.jsonl>   # 手元の public/data/ で正解率と読んだファイル・処理時間を計測
@@ -124,7 +127,7 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 ## デプロイ
 
-Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。正引きの索引を置く `pnpm build` は deploy のスクリプトの中で走る。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
+Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。正引きと逆引きの索引を置く `pnpm build` は deploy のスクリプトの中で走る。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
 
 stg は誰でも呼べるが、stg の Queria で発行した API キーが要る。キーは stg の Queria で照合する。索引は本番と同じ data.queria.io のデータセットから作る。`/v1/jobs` のバケットとキューは stg 専用（`queria-company-resolver-jobs-stg`・`company-resolver-jobs-stg`・`company-resolver-jobs-dlq-stg`）。
 

@@ -4,14 +4,17 @@ import { workersAssets } from "static-db-builder/host/workers-assets";
 import { fdl } from "static-db-builder/source/fdl";
 
 import { searchCheck } from "./scripts/check-search.ts";
+import { withCompanies } from "./scripts/company-source.ts";
 import { nameSearch } from "./src/name-search.ts";
 
 const target = { host: workersAssets(), path: "data", manifest: "version.json" };
 
 export default {
-  source: fdl("https://data.queria.io/datasets/queria/company_resolver/", {
-    version: process.env.SDB_FDL_VERSION,
-  }),
+  source: withCompanies(
+    fdl("https://data.queria.io/datasets/queria/company_resolver/", {
+      version: process.env.SDB_FDL_VERSION,
+    }),
+  ),
   schema: "forward",
   indexes: {
     // 商号の本体から法人を引く。同じ商号の並びは市区町村、法人番号の順
@@ -33,6 +36,8 @@ export default {
         order: ["length(key)", "kind = 'furigana'", "legal_entity_number"],
       }),
     },
+    // 法人番号から法人を引く (/v1/reverse)
+    companies: { byNumber: exact("legal_entity_number") },
   },
   ...target,
   check: searchCheck(

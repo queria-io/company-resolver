@@ -1,9 +1,8 @@
-// 逆引きの索引の置き場と、法人番号から法人・証券コードから会社を引く処理。/v1/reverse・/v1/securities とジョブの結果の列が使う
+// 証券コードの表の置き場と、証券コードから会社を引く処理。/v1/securities が使う
 import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl";
 
-import { type Company, reverse } from "./reverse";
 import { type Country, type Security, securities } from "./securities";
-import { loadIndex, type LookupSource, type StoreAt } from "./source";
+import { loadIndex, type StoreAt } from "./source";
 
 export type DataEnv = {
   /**
@@ -21,7 +20,7 @@ export type DataEnv = {
 };
 
 /**
- * 逆引きのファイルのフッターを拠点のキャッシュに置く。キーは置き場 (store) からのパスなので、置き場と索引のバージョンを
+ * 表のファイルのフッターを拠点のキャッシュに置く。キーは置き場 (store) からのパスなので、置き場と索引のバージョンを
  * キャッシュのキーに含める (別の置き場の同じパスや、目録で同じパスに置き直したファイルのフッターを引かない)
  */
 const footers = (source: string, version: string) =>
@@ -48,21 +47,19 @@ const storeAt = (env: DataEnv): StoreAt => {
 export type Lookup = {
   /** 引いた索引のバージョン */
   version: string;
-  company: (legalEntityNumber: string) => Promise<Company | null>;
   securities: (country: Country, code: string) => Promise<Security[]>;
 };
 
-/** 逆引きの索引を 1 回だけ開き、法人番号から法人を引く関数を返す */
+/** 証券コードの表を 1 回だけ開き、証券コードから会社を引く関数を返す */
 export const openLookup = async (
   env: DataEnv,
-  selection: LookupSource,
+  waitUntil: (p: Promise<unknown>) => void,
   onRead?: (bytes: number) => void,
 ): Promise<Lookup> => {
-  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, selection);
+  const index = await loadIndex(storeAt(env), env.DATA_SOURCE, waitUntil);
   const cache = footers(env.DATA_SOURCE, index.version);
   return {
     version: index.version,
-    company: (legalEntityNumber) => reverse(index, legalEntityNumber, { cache, onRead }),
     securities: (country, code) => securities(index, country, code, { cache, onRead }),
   };
 };

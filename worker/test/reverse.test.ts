@@ -1,18 +1,10 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
-
-import fixtures from "virtual:index-fixture";
+import { describe, expect, it } from "vitest";
 
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION } from "../src/attribution";
 import { app } from "../src/index";
 
 import { LOCAL } from "./local";
-
-beforeAll(async () => {
-  await Promise.all(
-    Object.entries(fixtures).map(([path, data]) => env.DATA.put(`fixture/${path}`, data)),
-  );
-});
 
 const reverse = (legalEntityNumber: string) =>
   app.request(
@@ -99,10 +91,10 @@ describe("/v1/reverse", () => {
     expect(await invoice("1000000000003")).toBeNull();
   });
 
-  it("2 回目はフッターを拠点のキャッシュから取り、行グループだけを読む", async () => {
-    const reads = async () => (await reverse("1000000000002")).headers.get("X-R2-Reads");
-    expect(Number(await reads())).toBeGreaterThan(1);
-    expect(await reads()).toBe("1");
+  it("静的アセットのファイルを 1 つだけ読む", async () => {
+    const res = await reverse("1000000000002");
+    expect(res.headers.get("X-Asset-Reads")).toBe("1");
+    expect(res.headers.get("X-Data-Version")).toBe(LOCAL);
   });
 
   it("無い法人番号は 404", async () => {
