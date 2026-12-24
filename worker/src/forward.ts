@@ -63,6 +63,20 @@ export type Candidate = {
 
 export type Status = "matched" | "ambiguous" | "candidates" | "not_found";
 
+/**
+ * 問い合わせの種類。どの索引で答えが決まるかの割合を数えるために記録する。
+ * 入力した名前と住所は含めない (名前は長さ、住所は読み取れた市区町村コードだけ)
+ */
+export type QueryKind = {
+  /** exact: 商号が同じ法人だけで答えた。text: 近い商号の索引も読んだ */
+  by: "exact" | "text";
+  status: Status;
+  /** 法人格を除いた商号の文字数 */
+  name_length: number;
+  /** 住所から読み取れた市区町村コード (3 つまで) */
+  cities: string[];
+};
+
 export type Answer = {
   status: Status;
   /** 入力と商号・法人格が同じ法人の数 (住所の市区町村が分かればその中の数)。数えられないときは null */
@@ -564,6 +578,7 @@ export const forwardMany = async (
   cities: readonly City[],
   inputs: readonly Input[],
   off: ReadonlySet<Rule> = new Set(),
+  note?: (kind: QueryKind) => void,
 ): Promise<Answer[]> => {
   const queries = inputs.map((input) => queryOf(input, cities, off));
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
@@ -575,7 +590,14 @@ export const forwardMany = async (
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
     const found = answerByExact(q, cityOf, rows[i]);
+    const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
+      by,
+      status,
+      name_length: Array.from(q.core).length,
+      cities: [...q.cityCodes].sort().slice(0, 3),
+    });
     if (found) {
+      note?.(kind("exact", found.status));
       answers.push(found);
       continue;
     }
@@ -588,7 +610,9 @@ export const forwardMany = async (
           )
         : null,
     ]);
-    answers.push(answerByFuzzy(q, cityOf, rows[i], candidates, owner));
+    const answer = answerByFuzzy(q, cityOf, rows[i], candidates, owner);
+    note?.(kind("text", answer.status));
+    answers.push(answer);
   }
   return answers;
 };
@@ -599,4 +623,5 @@ export const forward = async (
   cities: readonly City[],
   input: Input,
   off: ReadonlySet<Rule> = new Set(),
-): Promise<Answer> => (await forwardMany(read, cities, [input], off))[0];
+  note?: (kind: QueryKind) => void,
+): Promise<Answer> => (await forwardMany(read, cities, [input], off, note))[0];
