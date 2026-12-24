@@ -1,7 +1,5 @@
 import { createExecutionContext, env, getQueueResult, createMessageBatch } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
-
-import fixtures from "virtual:index-fixture";
+import { describe, expect, it } from "vitest";
 
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION } from "../src/attribution";
 import worker, { app } from "../src/index";
@@ -54,13 +52,6 @@ const consume = async (queue: string, body: JobMessage) => {
 
 const status = async (id: string) =>
   (await (await app.request(`/v1/jobs/${id}`, {}, env)).json()) as JobStatus;
-
-// 結果の郵便番号・丁目番地等・インボイスは逆引きの索引から引く
-beforeAll(async () => {
-  await Promise.all(
-    Object.entries(fixtures).map(([path, data]) => env.DATA.put(`fixture/${path}`, data)),
-  );
-});
 
 describe("/v1/jobs", () => {
   it.each([{ version: "older" }, { revision: "older" }, { revision: undefined }])(
@@ -174,50 +165,6 @@ describe("/v1/jobs", () => {
     await env.JOBS.put(`jobs/${id}/job.json`, JSON.stringify({ ...job, revision: "older" }));
     await processChunk(env, { id, segment: 0, chunk: 0 });
     expect((await status(id)).status).toBe("done");
-  });
-  it("main の更新後も同梱版を逆引きし、取り下げ後は逆引きとチャンク処理を止める", async () => {
-    const root = "pinned/";
-    const pinned = { ...env, DATA_SOURCE: root };
-    const path = Object.keys(fixtures).find(
-      (k) => k.includes("companies") && k.includes("/shard=001/") && k.endsWith(".parquet"),
-    );
-    if (!path) throw Error("missing fixture");
-    await env.DATA.put(root + "tables/" + path, fixtures[path]);
-    await env.DATA.put(root + "fdl.json", JSON.stringify({ fdl: "0.1", data_dir: "tables/" }));
-    await env.DATA.put(root + "refs/heads/main", "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c\n");
-    for (const id of [LOCAL, "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c"]) {
-      const dir = root + "versions/" + id + "/";
-      await env.DATA.put(dir + "version.json", JSON.stringify({ fdl: "0.1", id }));
-      await env.DATA.put(
-        dir + "tables.json",
-        JSON.stringify({
-          tables: {
-            "reverse.companies": { files: [{ path, rows: 1, bytes: fixtures[path].byteLength }] },
-          },
-        }),
-      );
-    }
-    const reverse = () => app.request("/v1/reverse?legal_entity_number=1000000000001", {}, pinned);
-    expect(await (await reverse()).json()).toMatchObject({
-      source: { version: LOCAL, reverse_version: LOCAL },
-    });
-    const start = async () => {
-      const job = (await (await post("name\n株式会社クエリア\n")).json()) as JobStatus;
-      const loaded = await loadJob(env, job.id);
-      if (!loaded) throw Error("missing job");
-      await expandSegment(env, loaded, 0);
-      return { id: job.id, segment: 0, chunk: 0 };
-    };
-    const first = await start();
-    await processChunk(pinned, first);
-    expect((await status(first.id)).source.reverse_version).toBe(LOCAL);
-    await env.DATA.delete(root + `versions/${LOCAL}/version.json`);
-    expect((await reverse()).status).toBeGreaterThanOrEqual(500);
-    await env.DATA.put(root + `versions/${LOCAL}/expired.json`, "{}");
-    expect((await reverse()).status).toBeGreaterThanOrEqual(500);
-    const next = await start();
-    await expect(processChunk(pinned, next)).rejects.toThrow("past retention or withdrawn");
-    expect((await status(next.id)).source.reverse_version).toBeUndefined();
   });
 
   it("CSV を照合し、入力の列の後ろに法人番号と照合の結果を足した CSV を返す", async () => {

@@ -1,8 +1,7 @@
 // 証券コード (日本) とティッカー (米国) から、その国の会社の ID を引く。索引は models/reverse/mart/securities.sql
 import { type OpenOptions, openParquet, readWhere } from "@queria-io/fdl";
 
-import { sizeOf } from "./reverse";
-import type { Index } from "./source";
+import { type Index, sizeOf } from "./source";
 
 export const COUNTRIES = ["JP", "US"] as const;
 export type Country = (typeof COUNTRIES)[number];

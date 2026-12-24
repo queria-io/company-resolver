@@ -1,32 +1,8 @@
 {
   "version": "019a3c4e-0000-7000-8000-000000000000",
   "tables": {
-    "reverse.companies": [
-      "reverse/companies__dbt_tmp/shard=001/ducklake-01a25a1c-71b8-7f43-acea-0e90b3f57874.parquet",
-      "reverse/companies__dbt_tmp/shard=002/ducklake-01a25a1c-71b8-7dae-81f5-c8a3c227b848.parquet",
-      "reverse/companies__dbt_tmp/shard=003/ducklake-01a25a1c-71b9-763d-8272-c2407f8c4f81.parquet",
-      "reverse/companies__dbt_tmp/shard=004/ducklake-01a25a1c-71b9-73f7-9232-a595357a1e1e.parquet",
-      "reverse/companies__dbt_tmp/shard=005/ducklake-01a25a1c-71b9-7c1b-abe0-822357017003.parquet",
-      "reverse/companies__dbt_tmp/shard=006/ducklake-01a25a1c-71b9-780a-8fd8-46fd8e42879a.parquet",
-      "reverse/companies__dbt_tmp/shard=007/ducklake-01a25a1c-71b9-7402-bf2a-1c56481a2f2a.parquet",
-      "reverse/companies__dbt_tmp/shard=008/ducklake-01a25a1c-71b9-7fca-9817-aa58471ddc20.parquet",
-      "reverse/companies__dbt_tmp/shard=009/ducklake-01a25a1c-71b9-7647-84ee-7531e1b7fff3.parquet",
-      "reverse/companies__dbt_tmp/shard=011/ducklake-01a25a1c-71ba-7b72-8b21-8edc88e9b6c5.parquet",
-      "reverse/companies__dbt_tmp/shard=012/ducklake-01a25a1c-71ba-7df4-9fd2-d1835872018f.parquet",
-      "reverse/companies__dbt_tmp/shard=013/ducklake-01a25a1c-71ba-77e1-a131-afd360fe308b.parquet",
-      "reverse/companies__dbt_tmp/shard=014/ducklake-01a25a1c-71ba-7753-8073-fa7795f36570.parquet",
-      "reverse/companies__dbt_tmp/shard=015/ducklake-01a25a1c-71ba-78b4-b1e5-99dc57481323.parquet",
-      "reverse/companies__dbt_tmp/shard=016/ducklake-01a25a1c-71ba-7832-bb68-b48988658507.parquet",
-      "reverse/companies__dbt_tmp/shard=017/ducklake-01a25a1c-71ba-7181-92b3-e878c494809d.parquet",
-      "reverse/companies__dbt_tmp/shard=018/ducklake-01a25a1c-71bb-7a98-82ea-6b2c19554da6.parquet",
-      "reverse/companies__dbt_tmp/shard=101/ducklake-01a25a1c-71bb-7ae5-96a4-0b56e899d962.parquet",
-      "reverse/companies__dbt_tmp/shard=201/ducklake-01a25a1c-71bb-747e-a669-618b59fb5ee6.parquet",
-      "reverse/companies__dbt_tmp/shard=202/ducklake-01a25a1c-71bb-771a-8651-d535b317a41b.parquet",
-      "reverse/companies__dbt_tmp/shard=203/ducklake-01a25a1c-71bb-7a74-8a44-43c88305d47d.parquet",
-      "reverse/companies__dbt_tmp/shard=204/ducklake-01a25a1c-71bb-73e5-9774-bccf583b292f.parquet"
-    ],
     "reverse.securities": [
-      "reverse/securities__dbt_tmp/ducklake-01a25a1c-726b-7ab5-8b7f-bcde4fa23f89.parquet"
+      "reverse/securities__dbt_tmp/ducklake-01a2a56b-adaf-7c7f-a8c0-25eda034385f.parquet"
     ]
   }
 }

@@ -21,7 +21,7 @@
     "@queria-io/fdl": "^0.32.0",
     "hono": "^4.13.14",
     "hyparquet": "^1.32.0",
-    "static-db-builder": "file:./vendor/static-db-builder",
+    "static-db-builder": "0.5.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -35,7 +35,7 @@
     "oxlint": "^1.76.0",
     "tsx": "^4.23.15",
     "typescript": "^5.7.4",
-    "vite": "^8.3.6",
+    "vite": "^8.4.6",
     "vitest": "^4.1.0"
   },
   "packageManager": "pnpm@10.17.1"

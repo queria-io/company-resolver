@@ -3,7 +3,7 @@
 // - stg: stg (company-resolver.stg.queria.io)。pnpm run deploy:stg
 // - development: 手元の開発 (pnpm dev)。cf dev の既定
 // - self-host: 自分の Cloudflare アカウントへのデプロイ (pnpm self-host)
-// 正引きの索引は pnpm build:data で public/data/ に置き、静的アセットとして一緒に出す。Worker が ASSETS から読む
+// 正引きと逆引きの索引は pnpm build:data で public/data/ に置き、静的アセットとして一緒に出す。Worker が ASSETS から読む
 import { bindings, defineConfig, triggers } from "cf/config";
 
 const compatibilityDate = "2025-12-01";
@@ -45,7 +45,7 @@ const rateLimits = (batchNamespace: string, jobNamespace: string) => ({
   JOB_LIMITER: bindings.rateLimit({ namespace: jobNamespace, simple: { limit: 2, period: 60 } }),
 });
 
-// 逆引きの索引 (Parquet) は data.queria.io のデータセット queria/company_resolver を、data-gateway への
+// 証券コードの表 (Parquet) は data.queria.io のデータセット queria/company_resolver を、data-gateway への
 // サービスバインディングで読む。entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める。
 // refs/heads/main が指すバージョンを読む (src/source.ts)
 const GATEWAY = bindings.worker({ worker: "queria-data-gateway", exportName: "Internal" });
@@ -84,8 +84,8 @@ export default defineConfig(({ mode }) => {
         },
       };
     }
-    // 逆引きの索引は data.queria.io を公開の URL から HTTP の Range で読む。開発では数 GB の写しを作らずに済ませるため。
-    // 読むのは試した法人に要る範囲だけで、上限 (IP ごとに 1 分 300 回のファイルの読み) に当たらない。
+    // 証券コードの表は data.queria.io を公開の URL から HTTP の Range で読む。開発では数 GB の写しを作らずに済ませるため。
+    // 読むのは試した証券コードに要る範囲だけで、上限 (IP ごとに 1 分 300 回のファイルの読み) に当たらない。
     // API キーの照合 (KEYS) は置かない。ジョブの R2 とキューは cf dev が手元に作る
     case "development":
       return {
@@ -106,7 +106,7 @@ export default defineConfig(({ mode }) => {
           },
         },
       };
-    // 逆引きの索引は、自分の R2 バケット company-resolver-data を読む。pnpm mirror で data.queria.io から写す。
+    // 証券コードの表は、自分の R2 バケット company-resolver-data を読む。pnpm mirror で data.queria.io から写す。
     // API キーの照合 (KEYS) は置かない。ジョブの R2 とキューは先に作っておく (README.md)
     case "self-host":
       return {

@@ -1,7 +1,7 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite";
 
-// 正引きの索引 (pnpm build:data が置く public/data/) は、Vite の publicDir (既定の public/) として静的アセットに入る
+// 正引きと逆引きの索引 (pnpm build:data が置く public/data/) は、Vite の publicDir (既定の public/) として静的アセットに入る
 export default defineConfig({
   plugins: [cloudflare()],
   server: {

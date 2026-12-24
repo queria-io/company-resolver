@@ -29,16 +29,28 @@ const indexFixture: Plugin = {
   },
 };
 
+/** 小さな fixture では 3 法人以上に現れる語を地域検索に回す */
+const smallSearchLimit: Plugin = {
+  name: "small-search-limit",
+  enforce: "pre",
+  transform(code, id) {
+    if (!id.endsWith("/src/name-search.ts")) return null;
+    const limit = /unfilteredDf: (10_000|10000|1e4)/;
+    if (!limit.test(code)) throw Error("unfilteredDf was not found");
+    return code.replace(limit, "unfilteredDf: 2");
+  },
+};
+
 export default defineConfig({
-  resolve: { alias: { "./search-limits": join(import.meta.dirname, "test/search-limits.ts") } },
   test: { exclude: ["bench/**", "node_modules/**"] },
   plugins: [
     indexFixture,
+    smallSearchLimit,
     cloudflareTest({
       // cloudflare.config.ts を mode test で読む (本番と同じ互換日付とバインディング)
       config: true,
-      // 逆引きの索引は test/fixture/ (test/make-fixture.py) を R2 の fixture/ に置いて読む
-      // 正引きの索引は test/fixture/assets/ を静的アセットとして読む
+      // 証券コードの表は test/fixture/ (test/make-fixture.py) を R2 の fixture/ に置いて読む
+      // 正引きと逆引きの索引は test/fixture/assets/ を静的アセットとして読む
       miniflare: {
         // 本番は data.queria.io を GATEWAY で読む。テストは DATA_URL を空にして R2 の DATA を読む
         bindings: { DATA_SOURCE: "fixture/manifest.json", DATA_URL: "" },

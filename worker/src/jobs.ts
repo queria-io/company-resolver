@@ -8,8 +8,7 @@ import { type AssetLog, type IndexEnv, indexFiles, loadIndex, database } from ".
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
-import { type DataEnv, openLookup } from "./lookup";
-import { type Company } from "./reverse";
+import { type Company, reverse } from "./reverse";
 
 /** 1 回のジョブの行数の上限 */
 export const MAX_ROWS = 100_000;
@@ -37,7 +36,7 @@ export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 const MAX_NAME_LENGTH = 200;
 const MAX_ADDRESS_LENGTH = 200;
 
-export type JobEnv = DataEnv & IndexEnv & { JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
+export type JobEnv = IndexEnv & { JOBS: R2Bucket; JOB_QUEUE: Queue<JobMessage> };
 export type JobMessage = { generation?: number } & (
   | { kind: "segment"; id: string; segment: number }
   | { kind: "chunk"; id: string; segment: number; chunk: number }
@@ -346,7 +345,7 @@ const resultValues = (
   company: Company | null,
 ): (string | number | null)[] => {
   if (!answer) return emptyValues("invalid");
-  const top = answer.candidates[0];
+  const top = answer.results[0];
   return [
     top?.legal_entity_number ?? null,
     answer.status,
@@ -506,11 +505,10 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
   const cities = await loadCities(read);
   const answers = await forwardMany(read, cities, valid);
   // 候補の 1 位の法人を逆引きして、郵便番号・丁目番地等・インボイスを引く
-  const lookup = await openLookup(env, { version: manifest.version });
   const companies = await Promise.all(
     answers.map((answer) => {
-      const top = answer.candidates[0];
-      return top ? lookup.company(top.legal_entity_number) : null;
+      const top = answer.results[0];
+      return top ? reverse(read, top.legal_entity_number) : null;
     }),
   );
   let next = 0;
@@ -522,7 +520,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
     ]);
   });
   await env.JOBS.put(chunkKey(runId(job), segment, chunk), lines.join(""), {
-    customMetadata: { reverse_version: lookup.version },
+    customMetadata: { reverse_version: manifest.version },
   });
   await completeSegment(env, job, segment);
 };

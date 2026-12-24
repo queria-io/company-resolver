@@ -129,7 +129,7 @@ const schemas = {
   },
   Answer: {
     type: "object",
-    required: ["status", "same_name_count", "candidates"],
+    required: ["status", "same_name_count", "results", "source"],
     properties: {
       status: {
         type: "string",
@@ -140,7 +140,8 @@ const schemas = {
         type: ["integer", "null"],
         description: "商号と法人格が入力と同じ法人の数",
       },
-      candidates: { type: "array", items: ref("Candidate") },
+      results: { type: "array", items: ref("Candidate") },
+      source: ref("Source"),
     },
   },
   Suggestion: {
@@ -199,9 +200,9 @@ const schemas = {
     properties: {
       legal_entity_number: str("法人番号 (13 桁)"),
       status: { type: "string", enum: ["active", "closed"] },
-      name: str("商号"),
+      name: nstr("商号。国税庁のデータに無い法人は null"),
       furigana: nstr(),
-      kind: str("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
+      kind: nstr("法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)"),
       postal_code: nstr("本店所在地の郵便番号 (7 桁)"),
       prefecture: nstr(),
       city: nstr(),
@@ -261,30 +262,14 @@ const schemas = {
   },
 };
 
-const forwardResponse = {
-  allOf: [ref("Answer"), { type: "object", properties: { source: ref("Source") } }],
-};
 const batchResponse = {
   type: "object",
   required: ["results", "source"],
   properties: {
     results: {
       type: "array",
-      description: "queries と同じ順・同じ数。input は渡した値のまま",
-      items: {
-        allOf: [
-          ref("Answer"),
-          {
-            type: "object",
-            properties: {
-              input: {
-                type: "object",
-                properties: { name: str(), address: nstr() },
-              },
-            },
-          },
-        ],
-      },
+      description: "入力と同じ順に、単件の正引きと同じ応答を並べます。",
+      items: ref("Answer"),
     },
     source: ref("Source"),
   },
@@ -299,6 +284,7 @@ export const openapi = {
       "企業名・住所から法人番号を照合し、法人番号から法人の状態を返す API。",
       "API キーを `Authorization: Bearer` で渡す（`key` のクエリは Origin を登録したブラウザ用のキーだけ）。キーは [queria.io](https://queria.io/settings/developer-keys) でログインして発行する。ブラウザから呼ぶときは、呼び出し元の Origin をキーに登録する。",
       '結果を公開するときは `source.attribution` の出典も表示する。エラーは `{"error": {"code", "message"}}` の形で返す。',
+      "未定義のクエリパラメータや JSON のキーを指定すると、400 (invalid_request) を返します。",
       "回数の上限はキーごとに、無料のキーが 1 分に 300 回・1 日 5 万回、Pro のキーが 1 分に 3,000 回。ほかに IP アドレスごとに、`/v1/forward/batch` は 1 分に 10 回、`POST /v1/jobs` は 1 分に 2 回まで。`POST /v1/jobs` は Pro のキーだけが使える。無料のキーで結果を公開するときは出典を表示する。",
       "`info.version` はセマンティックバージョニングで付ける。1.0.0 より前は互換性を約束しないが、変えるときは [GitHub Releases](https://github.com/queria-io/company-resolver/releases) に書く。照合の規則は [DESIGN.md](https://github.com/queria-io/company-resolver/blob/main/DESIGN.md)。",
     ].join("\n\n"),
@@ -309,20 +295,21 @@ export const openapi = {
       get: {
         summary: "企業名から法人番号の候補を返す",
         parameters: [nameParam, addressParam, limitParam],
-        responses: { 200: json(forwardResponse, "照合の結果"), ...ERRORS },
+        responses: { 200: json(ref("Answer"), "照合の結果"), ...ERRORS },
       },
     },
     "/v1/forward/batch": {
       post: {
         summary: "20 件までまとめて照合する",
         description:
-          "上限が 20 件なのは、1 回の呼び出しの CPU 時間と、GET で渡すときの URL の長さ (16 KB まで) に収めるため。もっと多いときは POST /v1/jobs を使う",
+          "1 回の照合で使う CPU 時間を抑えるため、上限は 20 件です。さらに多い場合は POST /v1/jobs を使います。",
         requestBody: {
           required: true,
           content: {
             "application/json": {
               schema: {
                 type: "object",
+                additionalProperties: false,
                 required: ["queries"],
                 properties: {
                   queries: {
@@ -331,11 +318,12 @@ export const openapi = {
                     maxItems: 20,
                     items: {
                       type: "object",
+                      additionalProperties: false,
                       required: ["name"],
                       properties: {
                         name: str(),
                         address: str(),
-                        limit: { type: "integer", minimum: 1, maximum: 20 },
+                        limit: limitParam.schema,
                       },
                     },
                   },
@@ -353,7 +341,7 @@ export const openapi = {
       get: {
         summary: "20 件までまとめて照合する (GET)",
         description:
-          "URL しか読めないツール (DuckDB の read_json など) 向け。name を繰り返し、address を渡すなら name と同じ数だけ同じ順に繰り返す",
+          "URL しか読めないツール (DuckDB の read_json など) 向け。name を繰り返し、address を渡すなら name と同じ数だけ同じ順に繰り返す。1 回の照合で使う CPU 時間と URL の長さを抑えるため、上限は 20 件です。",
         parameters: [
           query("name", { type: "array", items: { type: "string" } }, "企業名", true),
           query("address", { type: "array", items: { type: "string" } }, "住所"),
@@ -369,15 +357,20 @@ export const openapi = {
           "前方一致する現存の法人を返す。前半（limit の半分を切り上げた件数）までは EDINET の提出者を資本金の大きい順に、残りは一致した文字列の短い順に並べる。平仮名・片仮名のフリガナでも引ける。前方一致する法人が limit に足りなければ正引きの候補で埋める",
         parameters: [
           nameParam,
-          query("limit", { type: "integer", minimum: 1, maximum: 20, default: 10 }, "返す候補の数"),
+          limitParam,
+          query(
+            "session",
+            { type: "string", pattern: "^[A-Za-z0-9_-]{8,64}$" },
+            "入力セッションの ID",
+          ),
         ],
         responses: {
           200: json(
             {
               type: "object",
-              required: ["candidates", "source"],
+              required: ["results", "source"],
               properties: {
-                candidates: { type: "array", items: ref("Suggestion") },
+                results: { type: "array", items: ref("Suggestion") },
                 source: ref("Source"),
               },
             },

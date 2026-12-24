@@ -1,9 +1,6 @@
-// 法人番号から法人を返す。索引は models/reverse/mart/companies.sql の dbt のモデル
-import { type OnRead, type OpenOptions, openParquet, readWhere } from "@queria-io/fdl";
-
-import { type Index, shardFiles } from "./source";
-
-type Day = Date | string | null;
+// 法人番号から法人を返す。索引は静的アセットの companies (sdb.config.ts)。元の表は models/reverse/mart/companies.sql
+import type { Client } from "./assets";
+import type { Rows } from "./sdb.generated";
 
 export type FormerName = { name: string; until: string | null };
 export type FormerAddress = {
@@ -13,14 +10,8 @@ export type FormerAddress = {
   local_government_code: string | null;
   until: string | null;
 };
-/** 表の旧所在地の行の列 (応答の FormerAddress に写す) */
-type FormerAddressRow = {
-  prefecture: string | null;
-  city_and_county: string | null;
-  street_number: string | null;
-  local_government_code: string | null;
-  until: Day;
-};
+/** 索引の旧所在地 (応答の FormerAddress に写す) */
+type FormerAddressRow = Omit<FormerAddress, "city"> & { city_and_county: string | null };
 
 /** 適格請求書発行事業者の登録。状態は as_of (国税庁の配布ファイルの作成日) の時点 */
 export type Invoice = {
@@ -34,22 +25,16 @@ export type Invoice = {
   as_of: string | null;
 };
 
-type InvoiceRow = Omit<Invoice, "registration_date" | "expire_date" | "disposal_date" | "as_of"> & {
-  registration_date: Day;
-  expire_date: Day;
-  disposal_date: Day;
-  as_of: Day;
-};
-
 export type Company = {
   legal_entity_number: string;
   /** closed は登記記録が閉鎖された法人 (清算の結了・合併による解散など) */
   status: "active" | "closed";
-  name: string;
+  /** 国税庁のデータに商号が無い法人は null */
+  name: string | null;
   furigana: string | null;
-  /** 法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社) */
-  kind: string;
-  /** 本店所在地の郵便番号 (7 桁)。前の索引には無い */
+  /** 法人種別 (国税庁の法人番号公表サイトのコード。301 は株式会社)。無い法人は null */
+  kind: string | null;
+  /** 本店所在地の郵便番号 (7 桁) */
   postal_code: string | null;
   prefecture: string | null;
   city: string | null;
@@ -70,136 +55,37 @@ export type Company = {
   invoice: Invoice | null;
 };
 
-type Row = {
-  legal_entity_number: string;
-  name: string;
-  furigana: string | null;
-  kind: string;
-  postal_code?: string | null;
-  prefecture: string | null;
-  city_and_county: string | null;
-  street_number: string | null;
-  local_government_code: string | null;
-  assignment_date: Day;
-  close_date: Day;
-  close_cause: string | null;
-  successor_legal_entity_number: string | null;
-  former_names: { name: string; until: Day }[] | null;
-  former_addresses: FormerAddressRow[] | null;
-  invoice?: InvoiceRow | null;
-};
-
-const COLUMNS: (keyof Row)[] = [
-  "legal_entity_number",
-  "name",
-  "furigana",
-  "kind",
-  "postal_code",
-  "prefecture",
-  "city_and_county",
-  "street_number",
-  "local_government_code",
-  "assignment_date",
-  "close_date",
-  "close_cause",
-  "successor_legal_entity_number",
-  "former_names",
-  "former_addresses",
-  "invoice",
-];
-
 /** 法人番号は 13 桁の数字 */
 export const isLegalEntityNumber = (s: string): boolean => /^\d{13}$/.test(s);
 
-const toDate = (d: Day): string | null =>
-  d === null ? null : d instanceof Date ? d.toISOString().slice(0, 10) : String(d);
+const toDate = (d: Date | null): string | null => d?.toISOString().slice(0, 10) ?? null;
 
-const toCompany = ({
-  prefecture,
-  city_and_county,
-  assignment_date,
-  close_date,
-  former_names,
-  former_addresses,
-  invoice,
-  ...rest
-}: Row): Company => ({
-  legal_entity_number: rest.legal_entity_number,
-  status: close_date === null ? "active" : "closed",
-  name: rest.name,
-  furigana: rest.furigana,
-  kind: rest.kind,
-  postal_code: rest.postal_code ?? null,
-  prefecture,
-  city: city_and_county,
-  street_number: rest.street_number,
-  local_government_code: rest.local_government_code,
-  assignment_date: toDate(assignment_date),
-  close_date: toDate(close_date),
-  close_cause: rest.close_cause,
-  successor_legal_entity_number: rest.successor_legal_entity_number,
-  former_names: (former_names ?? []).map((f) => ({ ...f, until: toDate(f.until) })),
-  former_addresses: (former_addresses ?? []).map((f) => ({
-    prefecture: f.prefecture,
-    city: f.city_and_county,
-    street_number: f.street_number,
-    local_government_code: f.local_government_code,
-    until: toDate(f.until),
-  })),
-  // 登録の無い法人の struct は hyparquet が undefined で返す
-  invoice: invoice
-    ? {
-        ...invoice,
-        registration_date: toDate(invoice.registration_date),
-        expire_date: toDate(invoice.expire_date),
-        disposal_date: toDate(invoice.disposal_date),
-        as_of: toDate(invoice.as_of),
-      }
-    : null,
+/** 索引では、旧商号・旧所在地・インボイスを JSON の文字列で持つ (scripts/company-source.ts) */
+const parse = <T>(json: string | null): T | null => (json === null ? null : JSON.parse(json));
+
+const toCompany = (row: Rows["companies"]): Company => ({
+  legal_entity_number: row.legal_entity_number,
+  status: row.close_date === null ? "active" : "closed",
+  name: row.name,
+  furigana: row.furigana,
+  kind: row.kind,
+  postal_code: row.postal_code,
+  prefecture: row.prefecture,
+  city: row.city_and_county,
+  street_number: row.street_number,
+  local_government_code: row.local_government_code,
+  assignment_date: toDate(row.assignment_date),
+  close_date: toDate(row.close_date),
+  close_cause: row.close_cause,
+  successor_legal_entity_number: row.successor_legal_entity_number,
+  former_names: parse<FormerName[]>(row.former_names) ?? [],
+  former_addresses: (parse<FormerAddressRow[]>(row.former_addresses) ?? []).map(
+    ({ city_and_county, ...address }) => ({ ...address, city: city_and_county }),
+  ),
+  invoice: parse<Invoice>(row.invoice),
 });
 
-/** 大きさの分からないファイル (目録) の大きさ。索引を読み直すまで覚えておき、問い合わせのたびに HEAD しない */
-const sizes = new WeakMap<Index, Map<string, number>>();
-
-/** ファイルの大きさ。無ければ null。HEAD も R2 の読みとして onRead に数える */
-export const sizeOf = async (
-  index: Index,
-  key: string,
-  onRead?: OnRead,
-): Promise<number | null> => {
-  let known = sizes.get(index);
-  if (!known) {
-    known = new Map();
-    sizes.set(index, known);
-  }
-  const hit = known.get(key);
-  if (hit !== undefined) return hit;
-  const t0 = Date.now();
-  const size = await index.store.size(key);
-  onRead?.(0, Date.now() - t0);
-  if (size !== null) known.set(key, size);
-  return size;
-};
-
-/**
- * 法人番号の下 3 桁 (shard) のファイルを開き、行グループの legal_entity_number の最小・最大で選んだ行グループだけを読む。
- * フッターは options.cache に覚えておけば、2 回目からは行グループの 1 回だけを読む
- */
-export const reverse = async (
-  index: Index,
-  legalEntityNumber: string,
-  options: OpenOptions = {},
-): Promise<Company | null> => {
-  const rows = await Promise.all(
-    shardFiles(index, "reverse.companies", legalEntityNumber.slice(-3)).map(async (ref) => {
-      const bytes = ref.bytes ?? (await sizeOf(index, ref.key, options.onRead));
-      // 索引が指すファイルが無いのは索引の誤り。法人が無いとき (404) と区別し、FDL の読み方と同じくエラーにする
-      if (bytes === null) throw new Error(`not found: ${ref.key}`);
-      // rows は読む範囲に使わない (行グループの行数はフッターから取る)
-      const file = await openParquet(index.store, { ...ref, rows: 0, bytes }, options);
-      return readWhere<Row>(file, "legal_entity_number", legalEntityNumber, COLUMNS);
-    }),
-  );
-  const row = rows.flat()[0];
+export const reverse = async (db: Client, legalEntityNumber: string): Promise<Company | null> => {
+  const [row] = await db.companies.byNumber(legalEntityNumber);
   return row ? toCompany(row) : null;
 };

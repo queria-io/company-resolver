@@ -1,9 +1,11 @@
 // 企業名と住所から法人番号の候補を返す。規則は DESIGN.md、索引は models/forward/mart/ の dbt のモデルを静的アセットに置いたもの
 import { type Client } from "./assets";
-import { type City, type PublicBody } from "./search-spec";
-export type { City } from "./search-spec";
-import type { TextCandidates, TextMatch } from "static-db-builder";
+import type { Rows } from "./sdb.generated";
+import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
+
+export type City = Rows["cities"];
+type PublicBody = Rows["public_bodies"];
 
 /** 編集距離で比べる候補の数 (全国と、住所の市区町村の中から、それぞれ) */
 const COMPARE_TOP = 100;
@@ -64,7 +66,7 @@ export type Answer = {
   status: Status;
   /** 入力と商号・法人格が同じ法人の数 (住所の市区町村が分かればその中の数)。数えられないときは null */
   same_name_count: number | null;
-  candidates: Candidate[];
+  results: Candidate[];
 };
 
 const PREFECTURE_PREFIX = /^(東京都|北海道|京都府|大阪府|.{2,3}県)/;
@@ -210,7 +212,7 @@ const keptFirst = (a: Row, b: Row) =>
 const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 一致度が同じなら編集距離の小さい商号を優先する。 */
-const topByScore = (matches: readonly Pick<TextMatch<Row>, "row" | "score">[], core: string) => {
+const topByScore = (matches: readonly TextMatch[], core: string) => {
   const ranked = matches
     .map(({ row, score }) => ({ row, score, key: rowKey(row), ed: levenshtein(core, row.core) }))
     .sort((a, b) => b.score - a.score || a.ed - b.ed || a.key.localeCompare(b.key));
@@ -251,7 +253,7 @@ const answerOf = (
   return {
     status,
     same_name_count: sameCount,
-    candidates: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
+    results: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
       legal_entity_number: p.legal_entity_number,
       name: p.name,
       ...(p.former ? { former_name: p.former } : {}),
@@ -469,12 +471,25 @@ const scoreOf = (
   return name + city + legalForm - former - town;
 };
 
+/** 商号の本体が key と同じ法人。旧商号の規則 (former_name) を外したときは、旧商号の行を除く */
+const byName = async (read: Client, q: Query, key: string): Promise<Row[]> => {
+  const rows = key ? await read.exact_names.byName(key) : [];
+  return q.on("former_name") ? rows : rows.filter((row) => !row.former);
+};
+
+/** 商号の本体が近い法人 */
+const byText = (read: Client, q: Query): Promise<TextCandidates> =>
+  nameCandidates(read.exact_names.byText, q.core, {
+    cities: q.on("city_search") ? [...q.cityCodes] : [],
+    former: q.on("former_name"),
+  });
+
 /** bigram の索引で見つけた近い商号を候補に並べた応答 */
 const answerByFuzzy = (
   q: Query,
   cityOf: ReadonlyMap<string, City>,
   exact: readonly Row[],
-  candidates: TextCandidates<Row>,
+  candidates: TextCandidates,
   owner: Owner | null,
 ): Answer => {
   // 同じ商号を全国の候補に加え、転置索引で一致済みでも全語分を再加点する。
@@ -565,16 +580,30 @@ export const forwardMany = async (
 ): Promise<Answer[]> => {
   const queries = inputs.map((input) => queryOf(input, cities, off));
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
-  return read.searchNames(queries, {
-    includeUnfiltered: true,
-    resolveExact: (q, rows) => answerByExact(q, cityOf, rows),
-    async context(q, rows, lookup) {
-      if (!q.on("prefix_owner") || q.lf !== null || rows.length > 0) return null;
-      return ownerOf(q.core, await loadPublicBodies(read), lookup);
-    },
-    resolveText: (q, rows, candidates, owner) =>
-      answerByFuzzy(q, cityOf, rows, candidates, owner ?? null),
-  });
+  const exact = Promise.all(queries.map((q) => byName(read, q, q.core)));
+  // 答えが決まる問い合わせでは使わないので待たない。失敗は、使う問い合わせの byText で返す
+  for (const q of queries) read.exact_names.byText.terms(q.core).catch(() => {});
+  const rows = await exact;
+  const answers: Answer[] = [];
+  // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
+  for (const [i, q] of queries.entries()) {
+    const found = answerByExact(q, cityOf, rows[i]);
+    if (found) {
+      answers.push(found);
+      continue;
+    }
+    const usesOwner = q.on("prefix_owner") && q.lf === null && rows[i].length === 0;
+    const [candidates, owner] = await Promise.all([
+      byText(read, q),
+      usesOwner
+        ? loadPublicBodies(read).then((bodies) =>
+            ownerOf(q.core, bodies, (key) => byName(read, q, key)),
+          )
+        : null,
+    ]);
+    answers.push(answerByFuzzy(q, cityOf, rows[i], candidates, owner));
+  }
+  return answers;
 };
 
 /** 1 件の正引き */
