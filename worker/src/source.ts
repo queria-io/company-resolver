@@ -2,7 +2,7 @@ import {
   type DataFile,
   type Followed,
   follow,
-  readVersion,
+  type OnRead,
   type Store,
   tableFiles,
   type Version,
@@ -11,13 +11,13 @@ import {
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
 
-// 逆引きの索引のファイルの置き場を引く (正引きの索引は静的アセット。src/assets.ts)。置き場 (DATA_SOURCE) と取得する版を受け取る。
-//   - 「…/」: 法人番号からの逆引きには同梱の入力版を指定し、証券コードの検索だけ main を追う。
-//   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.companies": ["reverse/companies/shard=001/a.parquet"], … } }。
+// 証券コードの表のファイルの置き場を引く (法人の索引は静的アセット。src/assets.ts)。置き場 (DATA_SOURCE) を受け取る。
+//   - 「…/」: FDL のデータセット。main が指すバージョンを読む
+//   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.securities": ["reverse/securities/a.parquet"] } }。
 //     パスは目録からの相対。テストで使う
 
 /** Worker が読むテーブル (スキーマ.テーブル)。dbt のモデル (models/) と同じ名前 */
-export const TABLES = ["reverse.companies", "reverse.securities"] as const;
+export const TABLES = ["reverse.securities"] as const;
 export type Table = (typeof TABLES)[number];
 
 /** store の中のキーと、分かればファイルの大きさとフッターの長さ (目録はキーだけを書く) */
@@ -51,48 +51,50 @@ export const fromVersion = (at: StoreAt, root: string, version: Version): Index 
   tables: byTable((t) => tableFiles(version, t) ?? []),
 });
 
-export type LookupSource =
-  | { version: string }
-  | { followMain: true; waitUntil: (p: Promise<unknown>) => void };
 const manifests = new Map<string, Promise<Index>>();
 const mains = new Map<string, Followed<Index>>();
 
-/** 指定版は取り下げを見逃さないよう、問い合わせ・チャンクごとに readVersion で開く。 */
 export const loadIndex = async (
   at: StoreAt,
   source: string,
-  selection: LookupSource,
+  waitUntil: (p: Promise<unknown>) => void,
 ): Promise<Index> => {
-  if ("version" in selection && !selection.version) throw Error("missing bundled version");
   if (source.endsWith(".json")) {
     let found = manifests.get(source);
     if (!found) {
-      const read = getText(at, source).then((t) =>
-        fromManifest(at, source, JSON.parse(t) as Manifest),
-      );
-      read.catch(() => manifests.delete(source));
-      manifests.set(source, read);
-      found = read;
+      found = getText(at, source).then((t) => fromManifest(at, source, JSON.parse(t) as Manifest));
+      found.catch(() => manifests.delete(source));
+      manifests.set(source, found);
     }
-    const index = await found;
-    if ("version" in selection && selection.version !== index.version)
-      throw Error("reverse manifest version mismatch");
-    return index;
-  }
-  if ("version" in selection) {
-    const version = await readVersion(at(source), selection.version);
-    if (!Object.hasOwn(version.files.tables, "reverse.companies"))
-      throw Error("missing reverse.companies");
-    return fromVersion(at, source, version);
+    return found;
   }
   let followed = mains.get(source);
   if (!followed) {
     followed = follow(at(source), (v) => fromVersion(at, source, v));
     mains.set(source, followed);
   }
-  return (await followed(selection.waitUntil)).value;
+  return (await followed(waitUntil)).value;
 };
 
-/** テーブルのファイルのうち、パスの「shard=値/」が shard のもの */
-export const shardFiles = (index: Index, table: Table, shard: string): FileRef[] =>
-  index.tables[table].filter((f) => f.key.includes(`/shard=${shard}/`));
+/** 大きさの分からないファイル (目録) の大きさ。索引を読み直すまで覚えておき、問い合わせのたびに HEAD しない */
+const sizes = new WeakMap<Index, Map<string, number>>();
+
+/** ファイルの大きさ。無ければ null。HEAD も R2 の読みとして onRead に数える */
+export const sizeOf = async (
+  index: Index,
+  key: string,
+  onRead?: OnRead,
+): Promise<number | null> => {
+  let known = sizes.get(index);
+  if (!known) {
+    known = new Map();
+    sizes.set(index, known);
+  }
+  const hit = known.get(key);
+  if (hit !== undefined) return hit;
+  const t0 = Date.now();
+  const size = await index.store.size(key);
+  onRead?.(0, Date.now() - t0);
+  if (size !== null) known.set(key, size);
+  return size;
+};

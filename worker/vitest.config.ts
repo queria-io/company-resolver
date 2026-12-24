@@ -49,8 +49,8 @@ export default defineConfig({
     cloudflareTest({
       // cloudflare.config.ts を mode test で読む (本番と同じ互換日付とバインディング)
       config: true,
-      // 逆引きの索引は test/fixture/ (test/make-fixture.py) を R2 の fixture/ に置いて読む
-      // 正引きの索引は test/fixture/assets/ を静的アセットとして読む
+      // 証券コードの表は test/fixture/ (test/make-fixture.py) を R2 の fixture/ に置いて読む
+      // 正引きと逆引きの索引は test/fixture/assets/ を静的アセットとして読む
       miniflare: {
         // 本番は data.queria.io を GATEWAY で読む。テストは DATA_URL を空にして R2 の DATA を読む
         bindings: { DATA_SOURCE: "fixture/manifest.json", DATA_URL: "" },

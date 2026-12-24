@@ -29,15 +29,15 @@ import {
   MAX_BODY_BYTES as MAX_JOB_BODY_BYTES,
   resultStream,
 } from "./jobs";
-import { isLegalEntityNumber } from "./reverse";
+import { isLegalEntityNumber, reverse } from "./reverse";
 import { COUNTRIES, normalizeCode } from "./securities";
 import { type DataEnv, openLookup } from "./lookup";
 import { DOCS_HTML, openapi } from "./openapi";
 
-/** DataEnv は逆引きの索引 (Parquet) の置き場 (src/lookup.ts) */
+/** DataEnv は証券コードの表 (Parquet) の置き場 (src/lookup.ts) */
 export type Env = DataEnv &
   ApiBindings & {
-    /** 正引きの索引。Worker と一緒にデプロイした静的アセット (sdb build が public/data/ に置く) */
+    /** 正引きと逆引きの索引。Worker と一緒にデプロイした静的アセット (sdb build が public/data/ に置く) */
     ASSETS: Fetcher;
     SDB_PUBLISHED_TOKEN?: string;
     LAYOUT_METRICS?: AnalyticsEngineDataset;
@@ -296,35 +296,19 @@ app.get("/v1/jobs/:id/result", async (c) => {
   });
 });
 
-/** 逆引きの索引を開く。読んだ回数と量をヘッダに出す (計測用) */
-const openWithLog = async (c: Context<AppEnv>, selection: Parameters<typeof openLookup>[1]) => {
-  const log = { reads: 0, bytes: 0 };
-  const lookup = await openLookup(c.env, selection, (bytes) => {
-    log.reads += 1;
-    log.bytes += bytes;
-  });
-  const headers = () => {
-    c.header("X-R2-Reads", String(log.reads));
-    c.header("X-R2-Bytes", String(log.bytes));
-  };
-  return { lookup, headers };
-};
-
 app.get("/v1/reverse", async (c) => {
   const legalEntityNumber = c.req.query("legal_entity_number")?.trim() ?? "";
   if (!isLegalEntityNumber(legalEntityNumber)) {
     return fail("invalid_request", "legal_entity_number must be a 13-digit legal entity number");
   }
-  const { lookup, headers } = await openWithLog(c, {
-    version: (await loadIndex(indexFiles(c.env))).version,
-  });
-  const company = await lookup.company(legalEntityNumber);
-  headers();
+  const { read, log, version } = await assets(c.env);
+  const company = await reverse(read, legalEntityNumber);
+  assetHeaders(c, log, version);
   if (!company) return fail("not_found", "No company has this legal entity number");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
   return c.json({
     ...company,
-    source: { ...sourceOf(lookup.version, attribution), reverse_version: lookup.version },
+    source: { ...sourceOf(version, attribution), reverse_version: version },
   });
 });
 
@@ -336,12 +320,18 @@ app.get("/v1/securities/:code{.+}", async (c) => {
   if (!country) return fail("invalid_request", "country must be JP or US");
   const code = normalizeCode(country, c.req.param("code"));
   if (!code) return fail("invalid_request", "The securities code or ticker is malformed");
-  const { lookup, headers } = await openWithLog(c, {
-    followMain: true,
-    waitUntil: (p) => c.executionCtx.waitUntil(p),
-  });
+  const log = { reads: 0, bytes: 0 };
+  const lookup = await openLookup(
+    c.env,
+    (p) => c.executionCtx.waitUntil(p),
+    (bytes) => {
+      log.reads += 1;
+      log.bytes += bytes;
+    },
+  );
   const companies = await lookup.securities(country, code);
-  headers();
+  c.header("X-R2-Reads", String(log.reads));
+  c.header("X-R2-Bytes", String(log.bytes));
   if (companies.length === 0) return fail("not_found", "No company has this code");
   const attribution = country === "US" ? [SEC_ATTRIBUTION] : [EDINET_ATTRIBUTION];
   return c.json({ code, country, companies, source: sourceOf(lookup.version, attribution) });
