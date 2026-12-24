@@ -1,5 +1,6 @@
 import { httpPublished, type Config } from "static-db-builder/config";
 import { all, exact, inverted } from "static-db-builder/engine/parquet";
+import { r2 } from "static-db-builder/host/r2";
 import { workersAssets } from "static-db-builder/host/workers-assets";
 import { fdl } from "static-db-builder/source/fdl";
 
@@ -7,7 +8,9 @@ import { searchCheck } from "./scripts/check-search.ts";
 import { withCompanies } from "./scripts/company-source.ts";
 import { nameSearch } from "./src/name-search.ts";
 
-const host = workersAssets({ directory: "./public/data" });
+const assets = workersAssets({ directory: "./public/data" });
+// SDB_HOST=r2 では R2 に置く索引を作る。Worker と別に sdb deploy で更新する
+const stored = process.env.SDB_HOST === "r2";
 const manifest = "version.json";
 
 export default {
@@ -40,7 +43,14 @@ export default {
     // 法人番号から法人を引く (/v1/reverse)
     companies: { byNumber: exact("legal_entity_number") },
   },
-  host,
+  host: stored
+    ? r2({
+        accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
+        bucket: process.env.R2_INDEX_BUCKET ?? "company-resolver-index-stg",
+        latencyMs: 30,
+      })
+    : assets,
+  ...(stored && { output: "./src/sdb.r2.generated.ts" }),
   manifest,
   check: searchCheck(
     process.env.SDB_INITIAL_BUILD === "1"
@@ -51,7 +61,7 @@ export default {
             process.env.SDB_PUBLISHED_ORIGIN ?? "https://company-resolver.queria.io/",
           ),
           process.env.SDB_PUBLISHED_TOKEN ?? "",
-          { host, path: "data", manifest, pin: { bundled: true } },
+          { host: assets, path: "data", manifest, pin: { bundled: true } },
         ),
   ),
 } satisfies Config<{ name: string; address?: string | null }>;

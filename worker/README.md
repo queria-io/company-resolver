@@ -111,6 +111,14 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 
 データセットの main が進んだら、Worker をビルドし直してデプロイする（下のデプロイ）。
 
+### stg の索引（R2）
+
+stg の Worker は、静的アセットの代わりに R2 のバケット `company-resolver-index-stg` の索引を読む（バインディング `INDEX`）。`INDEX` があれば R2 を、無ければ `ASSETS` を読む（[src/assets.ts](src/assets.ts)）。R2 用の生成コードは [src/sdb.r2.generated.ts](src/sdb.r2.generated.ts)。
+
+`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。検索検査では本番の索引と比較するので、本番の `SDB_PUBLISHED_TOKEN` も設定する。比較できる公開中の索引がないときは、上の `SDB_INITIAL_BUILD=1` を付ける。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときは、`pnpm index:stg` の後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。
+
+古いバージョンは `SDB_HOST=r2 pnpm exec sdb versions prune --keep 3` で消す。前のバージョンに戻すときは `SDB_HOST=r2 pnpm exec sdb versions list` で ID を確かめ、`SDB_HOST=r2 pnpm exec sdb versions deploy <ID>` を実行する。
+
 ### 証券コード（data.queria.io）
 
 Worker は DuckLake のカタログを読まず、FDL の main が指すバージョンの `tables.json` から `reverse.securities` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
@@ -129,7 +137,7 @@ node bench/latency.mjs https://company-resolver.queria.io   # 手元から API �
 
 ## デプロイ
 
-Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。正引きと逆引きの索引を置く `pnpm build` は deploy のスクリプトの中で走る。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
+Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。本番の索引を作る `pnpm build` は deploy のスクリプトの中で走る。stg の索引は `pnpm index:stg` で別に更新する。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
 
 stg は誰でも呼べるが、stg の Queria で発行した API キーが要る。キーは stg の Queria で照合する。索引は本番と同じ data.queria.io のデータセットから作る。`/v1/jobs` のバケットとキューは stg 専用（`queria-company-resolver-jobs-stg`・`company-resolver-jobs-stg`・`company-resolver-jobs-dlq-stg`）。
 
@@ -149,8 +157,11 @@ pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs --rules "
 
 # stg
 pnpm exec cf r2 buckets create --name queria-company-resolver-jobs-stg
+pnpm exec cf r2 buckets create --name company-resolver-index-stg
 pnpm exec cf queues create --queue-name company-resolver-jobs-stg
 pnpm exec cf queues create --queue-name company-resolver-jobs-dlq-stg
 pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs-stg --rules "$RULES"
 ```
+
+stg の Worker は、`pnpm index:stg` で索引を置いてからデプロイする。
 

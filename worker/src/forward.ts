@@ -2,6 +2,7 @@
 import { type Client } from "./assets";
 import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
+import { perVersion } from "./per-version";
 import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
 
 export type City = Rows["cities"];
@@ -87,47 +88,33 @@ export const citiesIn = (address: string, cities: readonly City[]): City[] => {
   return hits.filter((c) => c.city_and_county.length === longest);
 };
 
-let cachedCities: City[] | null = null;
-
-/**
- * 市区町村の一覧 (約 1,900 行)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
- * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
- * 決着しない)。失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
- */
-export const loadCities = async (read: Client): Promise<City[]> => {
-  if (cachedCities) return cachedCities;
-  const cities = await read.cities.all();
-  if (cities.length > 0) cachedCities = cities;
-  return cities;
-};
+/** 市区町村の一覧 (約 1,900 行)。索引のバージョンごとに 1 回だけ読む */
+export const loadCities = perVersion(
+  (read: Client): Promise<City[]> => read.cities.all(),
+  (cities) => cities.length === 0,
+);
 
 /** 名前 (市区町村は「都道府県名＋名前」も) から機関を引く表と、その名前の最も長い文字数 */
 export type PublicBodies = { byName: Map<string, PublicBody[]>; longest: number };
 
-let cachedBodies: PublicBodies | null = null;
-
-/**
- * 国の機関と地方公共団体の一覧 (約 8,000 件)。isolate の中で 1 回だけ読む。読み終えた値だけを覚える
- * (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)。
- * 失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
- */
-export const loadPublicBodies = async (read: Client): Promise<PublicBodies> => {
-  if (cachedBodies) return cachedBodies;
-  const rows = await read.public_bodies.all();
-  const byName = new Map<string, PublicBody[]>();
-  const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
-  for (const b of rows) {
-    add(b.core, b);
-    // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
-    if (b.prefixed_core) add(b.prefixed_core, b);
-  }
-  const bodies = {
-    byName,
-    longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)),
-  };
-  if (byName.size > 0) cachedBodies = bodies;
-  return bodies;
-};
+/** 国の機関と地方公共団体の一覧 (約 8,000 件)。索引のバージョンごとに 1 回だけ読む */
+export const loadPublicBodies = perVersion(
+  async (read: Client): Promise<PublicBodies> => {
+    const rows = await read.public_bodies.all();
+    const byName = new Map<string, PublicBody[]>();
+    const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
+    for (const b of rows) {
+      add(b.core, b);
+      // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
+      if (b.prefixed_core) add(b.prefixed_core, b);
+    }
+    return {
+      byName,
+      longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)),
+    };
+  },
+  ({ byName }) => byName.size === 0,
+);
 
 /** 入力の先頭と一致した機関と、その名前の文字数 */
 type Parent = { bodies: PublicBody[]; length: number };
