@@ -4,7 +4,7 @@ import { publishedFile } from "./published";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import { type ApiBindings, apiApp, fail, tierOf } from "./api/app";
+import { type ApiBindings, apiApp, fail, rows, tierOf } from "./api/app";
 import { ApiError, errorResponse } from "./api/errors";
 import { rejectUnknown } from "./api/parameters";
 import plan from "./layout-plan.json";
@@ -70,6 +70,9 @@ type AppEnv = { Bindings: Env };
 
 const app = apiApp<AppEnv>("company-resolver", undefined, {
   sessionPaths: ["/v1/autocomplete"],
+  units: {
+    "/v1/forward/batch": (body, query) => rows(body.queries ?? query.getAll("name"), MAX_BATCH),
+  },
 });
 const forwardParams = ["name", "address", "limit"];
 

@@ -302,7 +302,7 @@ export const openapi = {
       post: {
         summary: "20 件までまとめて照合する",
         description:
-          "1 回の照合で使う CPU 時間を抑えるため、上限は 20 件です。さらに多い場合は POST /v1/jobs を使います。",
+          "1 回の照合で使う CPU 時間を抑えるため、上限は 20 件です。さらに多い場合は POST /v1/jobs を使います。月の利用量は問い合わせ 1 件を 1 回と数え、1 分あたりの回数の上限は 1 回の呼び出しで 1 回と数えます。",
         requestBody: {
           required: true,
           content: {
@@ -341,7 +341,7 @@ export const openapi = {
       get: {
         summary: "20 件までまとめて照合する (GET)",
         description:
-          "URL しか読めないツール (DuckDB の read_json など) 向け。name を繰り返し、address を渡すなら name と同じ数だけ同じ順に繰り返す。1 回の照合で使う CPU 時間と URL の長さを抑えるため、上限は 20 件です。",
+          "URL しか読めないツール (DuckDB の read_json など) 向け。name を繰り返し、address を渡すなら name と同じ数だけ同じ順に繰り返す。1 回の照合で使う CPU 時間と URL の長さを抑えるため、上限は 20 件です。数え方は POST と同じです。",
         parameters: [
           query("name", { type: "array", items: { type: "string" } }, "企業名", true),
           query("address", { type: "array", items: { type: "string" } }, "住所"),
