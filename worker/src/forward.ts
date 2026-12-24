@@ -66,7 +66,7 @@ export type Answer = {
   status: Status;
   /** 入力と商号・法人格が同じ法人の数 (住所の市区町村が分かればその中の数)。数えられないときは null */
   same_name_count: number | null;
-  candidates: Candidate[];
+  results: Candidate[];
 };
 
 const PREFECTURE_PREFIX = /^(東京都|北海道|京都府|大阪府|.{2,3}県)/;
@@ -253,7 +253,7 @@ const answerOf = (
   return {
     status,
     same_name_count: sameCount,
-    candidates: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
+    results: ranked.slice(0, input.limit ?? 5).map(({ p, ed, cityOk, label }) => ({
       legal_entity_number: p.legal_entity_number,
       name: p.name,
       ...(p.former ? { former_name: p.former } : {}),

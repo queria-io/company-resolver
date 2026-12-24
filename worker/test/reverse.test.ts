@@ -94,7 +94,8 @@ describe("/v1/reverse", () => {
   it("静的アセットのファイルを 1 つだけ読む", async () => {
     const res = await reverse("1000000000002");
     expect(res.headers.get("X-Asset-Reads")).toBe("1");
-    expect(res.headers.get("X-Data-Version")).toBe(LOCAL);
+    expect(res.headers.has("X-Data-Version")).toBe(false);
+    expect(((await res.json()) as { source: { version: string } }).source.version).toBe(LOCAL);
   });
 
   it("無い法人番号は 404", async () => {

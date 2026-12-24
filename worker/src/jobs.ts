@@ -345,7 +345,7 @@ const resultValues = (
   company: Company | null,
 ): (string | number | null)[] => {
   if (!answer) return emptyValues("invalid");
-  const top = answer.candidates[0];
+  const top = answer.results[0];
   return [
     top?.legal_entity_number ?? null,
     answer.status,
@@ -507,7 +507,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
   // 候補の 1 位の法人を逆引きして、郵便番号・丁目番地等・インボイスを引く
   const companies = await Promise.all(
     answers.map((answer) => {
-      const top = answer.candidates[0];
+      const top = answer.results[0];
       return top ? reverse(read, top.legal_entity_number) : null;
     }),
   );

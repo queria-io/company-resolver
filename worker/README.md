@@ -8,9 +8,9 @@
 GET /v1/forward?name=株式会社クエリア&address=東京都千代田区紀尾井町1-3&limit=5
 ```
 
-`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`candidates`（法人番号・商号・都道府県・市区町村・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。ヘッダーの `X-Data-Version` はデプロイした索引のバージョン（データセットのバージョンの ID）、`X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
+`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
 
-複数の企業をまとめて照合するときは、1 回に 20 件までを `POST /v1/forward/batch` に渡す。応答の `results` は、`queries` と同じ順に、1 件ずつの正引きと同じ形の応答を並べたもの。IP ごとに 1 分 10 回まで（`BATCH_LIMITER`）。
+複数の企業をまとめて照合するときは、`POST /v1/forward/batch` の `queries` に配列を渡します。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。応答の `results` には、各入力に対する単件の正引きと同じ応答が入力順に並びます。IP ごとに 1 分 10 回まで（`BATCH_LIMITER`）。
 
 ```
 POST /v1/forward/batch
@@ -27,7 +27,7 @@ GET /v1/reverse?legal_entity_number=1180301018771
 
 ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` は、その問い合わせで静的アセットから読んだファイルの数とバイト数。
 
-候補の検索は商号の途中までの入力から、前方一致する現存の法人を返す。平仮名・片仮名のフリガナでも引ける。`limit` は 1〜20（既定 10）。応答の `candidates` は法人番号・商号・フリガナ・都道府県・市区町村・丁目番地等（`street_number`）・local_government_code と `evidence`（`{"name": "exact" | "prefix"}` か `{"furigana": ...}`）。前方一致する法人が `limit` に足りなければ、正引きの候補で埋める（`evidence.name` は正引きの値、フリガナと丁目番地等は `null`、旧商号と照合した候補は `former_name`）。並べ方は ../DESIGN.md の「候補の検索」。
+候補の検索は商号の途中までの入力から、前方一致する現存の法人を返す。平仮名・片仮名のフリガナでも引ける。`limit` は 1〜20（既定 10）。応答の `results` は法人番号・商号・フリガナ・都道府県・市区町村・丁目番地等（`street_number`）・local_government_code と `evidence`（`{"name": "exact" | "prefix"}` か `{"furigana": ...}`）。前方一致する法人が `limit` に足りなければ、正引きの候補で埋める（`evidence.name` は正引きの値、フリガナと丁目番地等は `null`、旧商号と照合した候補は `former_name`）。並べ方は ../DESIGN.md の「候補の検索」。
 
 ```
 GET /v1/autocomplete?name=クエリア&limit=10
@@ -47,7 +47,9 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 `/v1/reverse` とジョブの状態には法人番号からの逆引きに使った版を `source.reverse_version` に、結果 CSV には `X-Reverse-Data-Version` に出す。ジョブは逆引きの版を記録した結果セグメントがある場合だけ出す。
 
-どの応答も、本文の `source` に出典を付ける（`dataset`・`version`・`attribution`）。`version` は結果に使った索引のバージョン（データセットのバージョンの ID）、`attribution` は出典と加工した旨の表示で、結果を公開するときは一緒に表示する。ジョブの結果の CSV では、ヘッダーの `X-Data-Version` と `X-Attribution`（URL エンコード）に出す。
+成功時の JSON は、本文の `source` に出典を付ける（`dataset`・`version`・`attribution`）。`version` は結果に使った索引のバージョン（データセットのバージョンの ID）、`attribution` は出典と加工した旨の表示で、結果を公開するときは一緒に表示する。ジョブの結果の CSV では、ヘッダーの `X-Data-Version` と `X-Attribution`（URL エンコード）に出す。
+
+未定義のクエリパラメータや JSON のキー（`queries` の各要素も含む）を指定すると、400（`invalid_request`）を返します。ブラウザ用の `key` は各 API で、入力セッションの `session` は `GET /v1/autocomplete` で使えます。
 
 照合中に同梱の入力版か索引の revision が変わると、保存済みの入力を使い、同じジョブ ID で全行を最初から照合し直す。CSV の再送は不要。再実行中は running のまま processed_rows が 0 に戻ることがある。保存期限は最初の受付から 7 日間で変わらない。完了済みのジョブは作り直さない。
 

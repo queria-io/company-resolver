@@ -6,6 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 
 import { type ApiBindings, apiApp, fail, tierOf } from "./api/app";
 import { ApiError, errorResponse } from "./api/errors";
+import { rejectUnknown } from "./api/parameters";
 import plan from "./layout-plan.json";
 import { createProbe, type Plan, type Summary } from "./layout-probe";
 import { type AssetLog, indexFiles, loadIndex, database } from "./assets";
@@ -67,7 +68,10 @@ const MAX_BATCH_BODY_BYTES = 64 * 1024;
 
 type AppEnv = { Bindings: Env };
 
-const app = apiApp<AppEnv>("company-resolver");
+const app = apiApp<AppEnv>("company-resolver", undefined, {
+  sessionPaths: ["/v1/autocomplete"],
+});
+const forwardParams = ["name", "address", "limit"];
 
 const RATE_LIMITED = "Too many calls. Wait a little and call again";
 
@@ -125,25 +129,26 @@ const assets = async (env: Env, kind?: "single" | "batch") => {
 /** 正引きの索引で答えた結果の出典 */
 const forwardSource = (version: string | null) => sourceOf(version, [HOUJIN_ATTRIBUTION]);
 
-/** 索引のバージョンと、読んだファイルの数と量 (計測用) */
-const assetHeaders = (c: Context<AppEnv>, log: AssetLog, version: string) => {
-  c.header("X-Data-Version", version);
+/** 読んだファイルの数と量 (計測用) */
+const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
   c.header("X-Asset-Reads", String(log.reads));
   c.header("X-Asset-Bytes", String(log.bytes));
 };
 
 app.get("/v1/forward", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
   if (typeof input === "string") return fail("invalid_request", input);
   const { read, log, version, finish } = await assets(c.env, "single");
   const answer = await forward(read, await loadCities(read), input);
   finish();
-  assetHeaders(c, log, version);
+  assetHeaders(c, log);
   return c.json({ ...answer, source: forwardSource(version) });
 });
 
 // 入力の途中から前方一致する法人の候補。name は商号の途中まで (平仮名・片仮名のフリガナも引ける)、limit は 1〜20 (既定 10)
 app.get("/v1/autocomplete", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, ["name", "limit", "session"]);
   const name = c.req.query("name")?.trim() ?? "";
   if (name === "") return fail("invalid_request", "name is required");
   if (Array.from(name).length > MAX_NAME_LENGTH) {
@@ -152,35 +157,31 @@ app.get("/v1/autocomplete", async (c) => {
   const limit = limitOf(c.req.query("limit"), MAX_SUGGESTIONS);
   if (typeof limit === "string") return fail("invalid_request", limit);
   const { read, log, version } = await assets(c.env);
-  const candidates = await autocomplete(read, await loadCities(read), name, limit);
-  assetHeaders(c, log, version);
+  const results = await autocomplete(read, await loadCities(read), name, limit);
+  assetHeaders(c, log);
   return c.json({
-    candidates,
+    results,
     source: sourceOf(version, [HOUJIN_ATTRIBUTION, EDINET_ATTRIBUTION]),
   });
 });
 
-/** まとめて照合する。応答の results は queries と同じ順で、それぞれに入力 (input) を付ける */
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** まとめて照合する。応答の results は queries と同じ順で、単件と同じ応答を並べる */
 const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   if (!Array.isArray(queries) || queries.length === 0 || queries.length > MAX_BATCH) {
     return fail("invalid_request", `Pass 1 to ${MAX_BATCH} queries`);
   }
   const inputs: Input[] = [];
-  // 応答の input は渡された値のまま返す (呼んだ側が元の表と結合できるように)
-  const echoes: { name: string; address: string | null }[] = [];
   for (const [i, q] of queries.entries()) {
-    if (typeof q !== "object" || q === null) {
+    if (!isObject(q)) {
       return fail("invalid_request", `queries[${i}]: each query must be an object`);
     }
-    const name = "name" in q ? q.name : undefined;
-    const address = "address" in q ? q.address : undefined;
-    const input = inputOf(name, address, "limit" in q ? q.limit : undefined);
+    rejectUnknown(q, forwardParams);
+    const input = inputOf(q.name, q.address, q.limit);
     if (typeof input === "string") return fail("invalid_request", `queries[${i}]: ${input}`);
     inputs.push(input);
-    echoes.push({
-      name: String(name),
-      address: typeof address === "string" && address !== "" ? address : null,
-    });
   }
   // 回数は索引を読む問い合わせだけ数える (誤りのある問い合わせで上限を使わせない)
   const ip = c.req.header("cf-connecting-ip");
@@ -190,11 +191,9 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   const { read, log, version, finish } = await assets(c.env, "batch");
   const answers = await forwardMany(read, await loadCities(read), inputs);
   finish();
-  assetHeaders(c, log, version);
-  return c.json({
-    results: answers.map((a, i) => ({ input: echoes[i], ...a })),
-    source: forwardSource(version),
-  });
+  assetHeaders(c, log);
+  const source = forwardSource(version);
+  return c.json({ results: answers.map((answer) => ({ ...answer, source })), source });
 };
 
 // 本文の queries に問い合わせの配列を渡す
@@ -205,17 +204,18 @@ app.post(
     onError: () => fail("payload_too_large", "The body is too large"),
   }),
   async (c) => {
+    rejectUnknown(new URL(c.req.url).searchParams, []);
     const body: unknown = await c.req.json().catch(() => null);
-    return forwardBatch(
-      c,
-      typeof body === "object" && body !== null && "queries" in body ? body.queries : undefined,
-    );
+    if (!isObject(body)) return fail("invalid_request", "Pass a JSON object");
+    rejectUnknown(body, ["queries"]);
+    return await forwardBatch(c, body.queries);
   },
 );
 
 // URL だけで呼ぶ口 (DuckDB の read_json など)。name を繰り返して渡す。address は渡すなら name と同じ数だけ
 // 同じ順に繰り返す (無い社は空)。limit はすべての問い合わせに効く
 app.get("/v1/forward/batch", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const names = c.req.queries("name") ?? [];
   const addresses = c.req.queries("address");
   if (addresses && addresses.length !== names.length) {
@@ -237,6 +237,7 @@ const JOB_ERROR_CODE = {
 } as const;
 
 app.post("/v1/jobs", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, ["encoding", "name_column", "address_column"]);
   // 大きな CSV の照合は Pro のキーだけ。照合しないとき (KEYS が無いテスト・手元) は通す
   if (c.env.KEYS && tierOf(c) !== "pro") {
     return errorResponse(new ApiError("pro_required", "CSV jobs need a Pro API key", 403));
@@ -266,6 +267,7 @@ app.post("/v1/jobs", async (c) => {
 });
 
 app.get("/v1/jobs/:id", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, []);
   const id = c.req.param("id");
   const job = isJobId(id) ? await loadJob(c.env, id) : null;
   if (!job) return fail("not_found", "No such job");
@@ -273,6 +275,7 @@ app.get("/v1/jobs/:id", async (c) => {
 });
 
 app.get("/v1/jobs/:id/result", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, []);
   const id = c.req.param("id");
   const job = isJobId(id) ? await loadJob(c.env, id) : null;
   if (!job) return fail("not_found", "No such job");
@@ -297,13 +300,14 @@ app.get("/v1/jobs/:id/result", async (c) => {
 });
 
 app.get("/v1/reverse", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, ["legal_entity_number"]);
   const legalEntityNumber = c.req.query("legal_entity_number")?.trim() ?? "";
   if (!isLegalEntityNumber(legalEntityNumber)) {
     return fail("invalid_request", "legal_entity_number must be a 13-digit legal entity number");
   }
   const { read, log, version } = await assets(c.env);
   const company = await reverse(read, legalEntityNumber);
-  assetHeaders(c, log, version);
+  assetHeaders(c, log);
   if (!company) return fail("not_found", "No company has this legal entity number");
   const attribution = [HOUJIN_ATTRIBUTION, ...(company.invoice ? [INVOICE_ATTRIBUTION] : [])];
   return c.json({
@@ -315,6 +319,7 @@ app.get("/v1/reverse", async (c) => {
 // 証券コード (日本、4 桁か 5 桁) かティッカー (米国) から会社の ID を引く。country は JP (既定) か US
 // クラスの区切りを「/」で書いたティッカー (BRK/B) もパスに入るので、code は残りのパスをすべて取る
 app.get("/v1/securities/:code{.+}", async (c) => {
+  rejectUnknown(new URL(c.req.url).searchParams, ["country"]);
   const asked = (c.req.query("country") ?? "JP").toUpperCase();
   const country = COUNTRIES.find((k) => k === asked);
   if (!country) return fail("invalid_request", "country must be JP or US");
