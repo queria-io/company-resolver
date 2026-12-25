@@ -82,7 +82,7 @@ const RESULT_COLUMNS = [
   "name_evidence",
   "invoice_registration_number",
   "invoice_status",
-  "company_status",
+  "legal_entity_status",
   "close_date",
   "successor_legal_entity_number",
 ];
