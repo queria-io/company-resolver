@@ -49,16 +49,16 @@
 
 正引きと一括正引きで、検索中のキーから候補版の分割先をその場で求める。実測の Parquet 読取量から対象 3 表の分を引き、候補版で必要なファイルのサイズを足す。同じ要求内で再利用するファイルは 1 回、再利用しないファイルは読むたびに数える。同時に読む同じファイルは 1 回とする。候補への通信はない。目録と HTTP ヘッダーは含まない。
 
-同じ入力版・同じ照合規則の 2 ビルドを使う。変えてよいのは exact_names_byName、exact_names_byText_terms、exact_names_byText_rare の丸読みのハッシュ分割と大きなキーの専用ファイル。生成時に版、ファイルのハッシュ、列、対象外の表の一致を検査する。検索規則や論理行の同一性は別途確認が必要。行グループの一部読みや、選ぶ語・地域を変えた場合には使えない。
+同じバージョンの入力・同じ照合規則の 2 ビルドを使う。変えてよいのは exact_names.byName、exact_names.byText.terms、exact_names.byText.rare の丸読みのハッシュ分割と大きなキーの専用ファイル。生成時にバージョン、ファイルのハッシュ、列、対象外の表の一致を検査する。検索規則や論理行の同一性は別途確認が必要。行グループの一部読みや、選ぶ語・地域を変えた場合には使えない。
 
-worker から実行する。BASE と ALT は version.json と parquet/ を含むディレクトリ、AUX は同じ版の cities_all.parquet と public_bodies_all.parquet を含むディレクトリ。PLAN は作業用の出力パス。各回別プロセスで実行する。
+worker から実行する。BASE と ALT は `sdb build` の出力先で、version.json と、ビルドの番号のフォルダを含むディレクトリ。PLAN は作業用の出力パス。各回別プロセスで実行する。
 
 ```sh
 node scripts/layout-plan.mjs "$BASE" "$ALT" > "$PLAN"
-node --import tsx scripts/bench-layout.mjs "$BASE" "$AUX" - single
-node --import tsx scripts/bench-layout.mjs "$BASE" "$AUX" "$PLAN" single
-node --import tsx scripts/bench-layout.mjs "$BASE" "$AUX" "$PLAN" batch
-node --import tsx scripts/bench-layout.mjs "$ALT" "$AUX" - batch
+node --import tsx scripts/bench-layout.mjs "$BASE" - single
+node --import tsx scripts/bench-layout.mjs "$BASE" "$PLAN" single
+node --import tsx scripts/bench-layout.mjs "$BASE" "$PLAN" batch
+node --import tsx scripts/bench-layout.mjs "$ALT" - batch
 ```
 
 単件は single、一括は batch、各組の先頭を再度追加する場合は duplicate を指定する。固定の検証用入力だけを再生し、結果には集計値だけを出す。

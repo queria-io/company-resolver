@@ -182,7 +182,7 @@ describe("/v1/forward", () => {
         { reads: 0, bytes: 0 },
       );
       await forwardOf(read, await loadCities(read), { name, address: "東京都千代田区" });
-      return paths.filter((p) => p.includes("byText_rare/") || p.includes("byText_hot/"));
+      return paths.filter((p) => p.includes("byText/rare/") || p.includes("byText/hot/"));
     };
     expect(await pathsRead("株式会社クエリア")).toEqual([]);
     expect((await pathsRead("株式会社クエリ")).length).toBeGreaterThan(0);
@@ -194,7 +194,7 @@ describe("/v1/forward", () => {
     let exactDone = false;
     const read = await database(
       (path) => {
-        if (path.includes("byText_terms/")) started.push(exactDone ? "after" : "before");
+        if (path.includes("byText/terms/")) started.push(exactDone ? "after" : "before");
         if (!path.includes("byName/")) return files(path);
         return files(path).then((file) => {
           exactDone = true;

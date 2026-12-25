@@ -10,7 +10,7 @@ export async function publishedFile(request: Request, env: ReleaseEnv) {
     !token ||
     !ASSETS ||
     request.method !== "GET" ||
-    !/^data\/(version\.json|parquet\/[a-zA-Z0-9_-]+(?:\/\d+){0,2}\.parquet)$/.test(path)
+    !/^data\/(version\.json|[a-f0-9]{16}\/parquet(?:\/[a-zA-Z0-9_-]+){2,5}\.parquet)$/.test(path)
   )
     return reject(404);
   const encoder = new TextEncoder();
