@@ -91,11 +91,17 @@ def source(path: Path) -> None:
     con.execute("CREATE SCHEMA h.legal_entities")
     con.execute("""
         CREATE TABLE h.legal_entities.legal_entity_numbers (legal_entity_number VARCHAR, name VARCHAR, name_kana VARCHAR, kind VARCHAR,
-            prefecture VARCHAR, city_and_county VARCHAR, street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE)
+            prefecture VARCHAR, city_and_county VARCHAR, street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE,
+            is_closed BOOLEAN)
     """)
-    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, false)",
                     [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), c[2], c[3], STREETS.get(c[0], "1-1"),
                       c[4], FIRST) for c in COMPANIES])
+    # 閉鎖した法人。正引きの表に入らない
+    con.execute("""
+        INSERT INTO h.legal_entities.legal_entity_numbers
+        VALUES ('1000000000009', '旧クエリア株式会社', NULL, '301', '東京都', '千代田区', '1-1', '131016', DATE '2015-10-05', true)
+    """)
     con.execute("""
         CREATE TABLE h.legal_entities.legal_entity_number_changes (legal_entity_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
             change_date DATE, name VARCHAR, previous_name VARCHAR, name_kana VARCHAR, kind VARCHAR, prefecture VARCHAR, city_and_county VARCHAR,
