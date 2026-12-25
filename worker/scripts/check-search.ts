@@ -1,13 +1,17 @@
-import type { SearchCheck } from "static-db-builder/build";
+import assert from "node:assert/strict";
+
+import type { Check, SearchCheck } from "static-db-builder/build";
 import type { Client } from "../src/assets.ts";
 import type { City } from "../src/forward.ts";
+import { reverse } from "../src/reverse.ts";
 type API = typeof import("../src/forward.ts");
 type Prepared = { api: API; cities: City[] };
+const TOYOTA = "1180301018771";
 type Input = { name: string; address?: string | null };
 
 export function searchCheck(
   reference: SearchCheck<Input>["reference"],
-): SearchCheck<Input, Client, Prepared> {
+): Check<Input, Client, Prepared> {
   return {
     reference,
     inputs: [
@@ -27,6 +31,13 @@ export function searchCheck(
     },
     answer(db, q, { api, cities }) {
       return api.forward(db, cities, { name: q.name, address: q.address ?? undefined });
+    },
+    // 比較する索引がないときも、中身のない索引を公開しない
+    async expect(db) {
+      const { forward, loadCities } = await import("../src/forward.ts");
+      const { results } = await forward(db, await loadCities(db), { name: "トヨタ自動車株式会社" });
+      assert.ok(results.some((r) => r.legal_entity_number === TOYOTA));
+      assert.equal((await reverse(db, TOYOTA))?.legal_entity_number, TOYOTA);
     },
   };
 }

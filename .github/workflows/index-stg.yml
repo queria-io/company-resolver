@@ -1,0 +1,54 @@
+name: Index (stg)
+
+# stg の Worker が読む索引を R2 に作り直し、使用中のバージョンを切り替える (worker/README.md の「stg の索引」)
+on:
+  schedule:
+    - cron: "0 20 * * 0" # 毎週月曜 5:00 JST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: index-stg
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      SDB_HOST: r2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: worker/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: worker/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # 作成中は一時ファイルに 20 GB 以上使う
+      - run: df -h .
+      - name: Build and deploy the index
+        run: pnpm index:stg
+        env:
+          SDB_INITIAL_BUILD: "1" # データの更新で結果が変わるので、公開中の索引とは比較しない
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      # 違いがあると、stg の Worker は今作った索引を読めない
+      - run: git diff --exit-code src/sdb.r2.generated.ts
+      - name: Delete old versions
+        run: pnpm exec sdb versions prune --keep 3
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
