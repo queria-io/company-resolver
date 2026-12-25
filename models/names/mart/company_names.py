@@ -1,4 +1,4 @@
-"""法人ごとの商号とフリガナを NFKC で正規化し、本店所在地の町字の番号 (town) を作る。
+"""現存する法人ごとの商号とフリガナを NFKC で正規化し、本店所在地の町字の番号 (town) を作る。
 DuckDB に NFKC の関数が無いので、ここだけ Python で書く。town は worker/src/normalize.ts の townOf と同じ規則にする"""
 import re
 import unicodedata
@@ -32,6 +32,7 @@ def model(dbt, session):
             local_government_code, nullif(name_kana, '') AS furigana,
             street_number
         FROM houjin_bangou.legal_entities.legal_entity_numbers
+        WHERE NOT is_closed
     """).to_arrow_table()
     for col in ("name", "furigana"):
         t = t.set_column(t.schema.get_field_index(col), col, pc.utf8_normalize(t[col], "NFKC"))
