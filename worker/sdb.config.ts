@@ -47,7 +47,6 @@ export default {
     ? r2({
         accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
         bucket: process.env.R2_INDEX_BUCKET ?? "company-resolver-index-stg",
-        latencyMs: 30,
       })
     : assets,
   ...(stored && { output: "./src/sdb.r2.generated.ts" }),

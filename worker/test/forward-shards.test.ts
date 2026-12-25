@@ -1,6 +1,6 @@
 import { search } from "../src/sdb.generated.ts";
-import { plan, verifyLayout, hash } from "static-db-builder";
-import { open } from "static-db-builder/reader";
+import { plan, verifyLayout, hash } from "static-db-builder/engine/parquet/internals";
+import { open } from "static-db-builder/engine/parquet/internals";
 import { expect, it } from "vitest";
 import { createClient } from "static-db-builder/client";
 import { compressors } from "@queria-io/fdl";

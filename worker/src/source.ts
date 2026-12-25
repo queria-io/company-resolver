@@ -12,7 +12,7 @@ import {
 export type StoreAt = (prefix: string) => Store;
 
 // 証券コードの表のファイルの置き場を引く (法人の索引は静的アセット。src/assets.ts)。置き場 (DATA_SOURCE) を受け取る。
-//   - 「…/」: FDL のデータセット。main が指すバージョンを読む
+//   - 「…/」: FDL のデータセット。最新のバージョンを読む
 //   - 「….json」: 目録。{ "version": "…", "tables": { "reverse.securities": ["reverse/securities/a.parquet"] } }。
 //     パスは目録からの相対。テストで使う
 
@@ -20,7 +20,7 @@ export type StoreAt = (prefix: string) => Store;
 export const TABLES = ["reverse.securities"] as const;
 export type Table = (typeof TABLES)[number];
 
-/** store の中のキーと、分かればファイルの大きさとフッターの長さ (目録はキーだけを書く) */
+/** store の中のキーと、分かればファイルの大きさ (手元の目録はキーだけを書く) */
 export type FileRef = Omit<DataFile, "rows" | "bytes"> & { bytes?: number };
 /** store は置き場。tables のキーは store からのパス */
 export type Index = { version: string; store: Store; tables: Record<Table, FileRef[]> };
@@ -44,9 +44,9 @@ export const fromManifest = (at: StoreAt, key: string, m: Manifest): Index => ({
   tables: byTable((t) => (m.tables[t] ?? []).map((p) => ({ key: p }))),
 });
 
-/** FDL のバージョンの tables.json から、テーブルのファイルを引く。削除ファイルと列の改名は fdl-js が読む */
+/** FDL のバージョンの目録から、テーブルのファイルを引く。削除ファイルと列の改名は fdl-js が読む */
 export const fromVersion = (at: StoreAt, root: string, version: Version): Index => ({
-  version: version.record.id,
+  version: version.commit,
   store: at(root),
   tables: byTable((t) => tableFiles(version, t) ?? []),
 });
