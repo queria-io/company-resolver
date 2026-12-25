@@ -79,7 +79,10 @@ it("市区町村コードの論理型が違う目録を、表の取得前に拒�
 });
 it("検索に使う行の列が揃っている", () => {
   const layout = readManifest().engines.parquet.metadata;
-  const required: Record<keyof Row, boolean> = {
+  const required: Record<
+    Exclude<keyof Row, "close_date" | "successor_legal_entity_number">,
+    boolean
+  > = {
     name: true,
     legal_form: true,
     town: true,

@@ -49,14 +49,21 @@ const OUTCOMES = [
   "not_found",
 ];
 
-console.log(`| change | queries | matched before | ${OUTCOMES.join(" | ")} | truth in top 5 |`);
-console.log(`|${"---|".repeat(OUTCOMES.length + 4)}`);
+console.log(
+  `| change | queries | matched before | ${OUTCOMES.join(" | ")} | truth in top 5 | closed first |`,
+);
+console.log(`|${"---|".repeat(OUTCOMES.length + 5)}`);
 for (const change of new Set(queries.map((q) => q.change))) {
   const at = kept.flatMap((q, i) => (q.change === change ? [i] : []));
   const top5 = at.filter((i) =>
     now[i].results.some((r) => r.legal_entity_number === kept[i].truth),
   ).length;
+  // 更新前に照合した法人を、閉鎖した法人として候補の 1 位に返した入力
+  const closedFirst = at.filter((i) => {
+    const top = now[i].results[0];
+    return top?.status === "closed" && top.legal_entity_number === kept[i].before;
+  }).length;
   const counts = OUTCOMES.map((o) => at.filter((i) => outcomes[i] === o).length);
   const total = queries.filter((q) => q.change === change).length;
-  console.log(`| ${[change, total, at.length, ...counts, top5].join(" | ")} |`);
+  console.log(`| ${[change, total, at.length, ...counts, top5, closedFirst].join(" | ")} |`);
 }
