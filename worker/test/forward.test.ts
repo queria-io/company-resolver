@@ -1,5 +1,5 @@
 import { createExecutionContext, env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { assetFiles, database } from "../src/assets";
 import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
@@ -29,6 +29,25 @@ describe("/v1/forward", () => {
       legal_entity_number: "1000000000001",
       evidence: { name: "exact", legal_form: "exact", city: "exact" },
     });
+  });
+
+  it("問い合わせの種類をログに書き、入力した名前と住所は書かない", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((line) => lines.push(String(line)));
+    await forward({ name: "株式会社クエリア", address: "東京都千代田区紀尾井町1-3" });
+    spy.mockRestore();
+    const kinds = lines.map((line) => JSON.parse(line)).filter((line) => line.forward);
+    expect(kinds).toEqual([
+      {
+        forward: true,
+        via: "single",
+        by: "exact",
+        status: "matched",
+        short: true,
+        city: true,
+      },
+    ]);
+    expect(lines.join("")).not.toMatch(/クエリア|紀尾井町|13101/);
   });
 
   it("住所が無く同じ商号が複数あれば ambiguous で、その数を返す", async () => {
@@ -163,7 +182,7 @@ describe("/v1/forward", () => {
         { reads: 0, bytes: 0 },
       );
       await forwardOf(read, await loadCities(read), { name, address: "東京都千代田区" });
-      return paths.filter((p) => p.includes("byText_rare/") || p.includes("byText_hot/"));
+      return paths.filter((p) => p.includes("byText/rare/") || p.includes("byText/hot/"));
     };
     expect(await pathsRead("株式会社クエリア")).toEqual([]);
     expect((await pathsRead("株式会社クエリ")).length).toBeGreaterThan(0);
@@ -175,7 +194,7 @@ describe("/v1/forward", () => {
     let exactDone = false;
     const read = await database(
       (path) => {
-        if (path.includes("byText_terms/")) started.push(exactDone ? "after" : "before");
+        if (path.includes("byText/terms/")) started.push(exactDone ? "after" : "before");
         if (!path.includes("byName/")) return files(path);
         return files(path).then((file) => {
           exactDone = true;
@@ -225,6 +244,56 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
   });
 });
 
+describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
+  it("商号が同じ閉鎖した法人を、閉鎖日と承継先つきで候補の先頭に返し、matched にしない", async () => {
+    const answer = await forward({ name: "旧クエリア株式会社", address: "東京都千代田区" });
+    expect(answer).toMatchObject({ status: "candidates", same_name_count: 0 });
+    expect(answer.results[0]).toMatchObject({
+      legal_entity_number: "1000000000009",
+      status: "closed",
+      close_date: "2023-01-01",
+      successor_legal_entity_number: "1000000000001",
+      evidence: { name: "exact", city: "exact" },
+    });
+    expect(answer.results.slice(1).every((c) => c.status === "active")).toBe(true);
+  });
+
+  it("住所の市区町村か法人格が違う閉鎖した法人は返さない", async () => {
+    const answers = await Promise.all([
+      forward({ name: "旧クエリア株式会社", address: "広島県府中市" }),
+      forward({ name: "旧クエリア有限会社", address: "東京都千代田区" }),
+    ]);
+    expect(answers.flatMap((a) => a.results).every((c) => c.status === "active")).toBe(true);
+  });
+
+  it("現存する法人だけで 1 件に決まれば、閉鎖した法人は返さない", async () => {
+    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2" });
+    expect(answer.status).toBe("matched");
+    expect(answer.results.every((c) => c.status === "active" && c.close_date === null)).toBe(true);
+  });
+
+  it("町字が閉鎖した法人とだけ合えば、商号が同じ現存する法人に決めない", async () => {
+    const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区新富1-1" });
+    expect(answer).toMatchObject({ status: "candidates", same_name_count: 1 });
+    expect(answer.results.slice(0, 2)).toMatchObject([
+      { legal_entity_number: "1000000000019", status: "closed" },
+      { legal_entity_number: "1000000000017", status: "active" },
+    ]);
+  });
+
+  it("閉鎖した法人は same_name_count に数えず、現存する法人の後ろに並べる", async () => {
+    const answer = await forward({ name: "株式会社クエリア" });
+    expect(answer).toMatchObject({ status: "ambiguous", same_name_count: 3 });
+    expect(answer.results.map((c) => c.status)).toEqual([
+      "active",
+      "active",
+      "active",
+      "closed",
+      "active",
+    ]);
+  });
+});
+
 describe("照合の規則を外したとき (bench/ablate.ts)", () => {
   const run = async (name: string, address: string, off: Rule[]) => {
     const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
@@ -270,6 +339,11 @@ describe("照合の規則を外したとき (bench/ablate.ts)", () => {
     const answer = await run("株式会社サンプル", "東京都中央区銀座2-4", ["town_match"]);
     expect(answer.status).toBe("matched");
     expect(answer.results[0].legal_entity_number).toBe("1000000000017");
+  });
+
+  it("closed_company を外せば、閉鎖した法人は返さない", async () => {
+    const answer = await run("旧クエリア株式会社", "東京都千代田区", ["closed_company"]);
+    expect(answer.results.every((c) => c.status === "active")).toBe(true);
   });
 
   it("former_name を外せば、旧商号では照合しない", async () => {

@@ -187,11 +187,11 @@ describe("/v1/jobs", () => {
     expect(res.headers.get("X-Reverse-Data-Version")).toBe(LOCAL);
     const text = await res.text();
     expect(text.split("\r\n")).toEqual([
-      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status",
+      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status,legal_entity_status,close_date,successor_legal_entity_number",
       // 郵便番号・丁目番地等・インボイスは候補の 1 位を逆引きした値
-      "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered",
-      "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired",
-      "3,,,,invalid,,,,,,,,,,",
+      "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered,active,,",
+      "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired,active,,",
+      "3,,,,invalid,,,,,,,,,,,,,",
       "",
     ]);
   });
@@ -267,7 +267,7 @@ describe("/v1/jobs", () => {
     expect(result.explicitAcks).toEqual(["m1"]);
     expect((await status(job.id)).status).toBe("done");
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,");
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,,");
   });
 
   it("見出しに名前の列が無い・行が無いなどは 400、無いジョブは 404", async () => {
@@ -312,7 +312,7 @@ describe("/v1/jobs", () => {
     await failMessage(env, { kind: "segment", id: job.id, segment: 0 });
     expect((await status(job.id)).status).toBe("done");
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,,,,,", ""]);
+    expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,,,,,,,,", ""]);
   });
 
   it("入力が無いチャンクは失敗にし、dead letter のキューで error を置く", async () => {
@@ -324,7 +324,7 @@ describe("/v1/jobs", () => {
     await expect(processChunk(env, { id: job.id, segment: 0, chunk: 0 })).rejects.toThrow();
     await failMessage(env, { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,");
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,,");
   });
 
   it("チャンクのメッセージを積んだあとのセグメントは、dead letter のキューで error にしない", async () => {

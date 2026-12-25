@@ -4,6 +4,7 @@
 // - development: 手元の開発 (pnpm dev)。cf dev の既定
 // - self-host: 自分の Cloudflare アカウントへのデプロイ (pnpm self-host)
 // 正引きと逆引きの索引は pnpm build:data で public/data/ に置き、静的アセットとして一緒に出す。Worker が ASSETS から読む
+// stg だけは、pnpm index:stg が R2 に置いた索引を INDEX から読む
 import { bindings, defineConfig, triggers } from "cf/config";
 
 const compatibilityDate = "2025-12-01";
@@ -69,12 +70,11 @@ export default defineConfig(({ mode }) => {
           previewUrls: false,
           observability,
           domains: ["company-resolver.stg.queria.io"],
-          assets,
           triggers: jobs.triggers,
           env: {
             DATA_URL,
             DATA_SOURCE,
-            ASSETS,
+            INDEX: bindings.r2({ name: "company-resolver-index-stg" }),
             JOBS: bindings.r2({ name: "queria-company-resolver-jobs-stg" }),
             JOB_QUEUE: jobs.binding,
             GATEWAY,

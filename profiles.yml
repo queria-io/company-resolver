@@ -15,6 +15,9 @@ company_resolver:
       # custom_user_agent は接続を開くときにしか決められず、SET では変えられない
       config_options:
         custom_user_agent: "{{ env_var('QUERIA_USER_AGENT', '') }}"
+      # Python のモデルが読む関数 (company_text.py)
+      module_paths:
+        - lib
       attach:
         # fdl clone が作った作業場のカタログ (SQLite) に書く。新しいデータファイルは FDL_DATA_PATH に書き、
         # fdl commit が上げる (shared/scripts/build-fdl.sh)

@@ -59,6 +59,16 @@ FURIGANA = {"1000000000001": "クエリア", "1000000000004": "クエリアシ�
 KINDS = {"1000000000101": "101", "1000000000201": "201", "1000000000202": "201", "1000000000203": "201",
          "1000000000204": "201"}
 FIRST = date(2015, 10, 5)
+# 閉鎖した法人 (法人番号, 商号, 都道府県, 市区町村, 丁目番地等, 市区町村コード, 閉鎖日, 承継先)
+CLOSED = [
+    ("1000000000009", "旧クエリア株式会社", "東京都", "千代田区", "1-1", "131016", date(2023, 1, 1), "1000000000001"),
+    # 現存する法人 (1000000000017) と商号も区も同じで、町字が違う
+    ("1000000000019", "株式会社サンプル", "東京都", "中央区", "新富１丁目１－１", "131024", date(2024, 6, 1), None),
+    # 現存する法人 (1000000000002) と商号も市も同じで、町字が無い
+    ("1000000000020", "株式会社クエリア", "東京都", "府中市", "1-1", "132063", date(2024, 6, 1), None),
+    # 法人格と市区町村コードが無い
+    ("1000000000021", "旧サンプル協会", None, None, None, None, date(2024, 6, 1), None),
+]
 # 商号を変えた法人。最初の行は旧商号 (旧商号での正引き former_name を試す)
 RENAMED = {"1000000000007": "株式会社旧テスト工業", "1000000000016": "茨城県交通サービス有限会社"}
 # 誤って登録した商号を訂正の行 (correct = '1') で直した法人。最初の行は誤った商号 (旧商号にしない)
@@ -91,11 +101,14 @@ def source(path: Path) -> None:
     con.execute("CREATE SCHEMA h.legal_entities")
     con.execute("""
         CREATE TABLE h.legal_entities.legal_entity_numbers (legal_entity_number VARCHAR, name VARCHAR, name_kana VARCHAR, kind VARCHAR,
-            prefecture VARCHAR, city_and_county VARCHAR, street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE)
+            prefecture VARCHAR, city_and_county VARCHAR, street_number VARCHAR, local_government_code VARCHAR, assignment_date DATE,
+            is_closed BOOLEAN, close_date DATE, successor_legal_entity_number VARCHAR)
     """)
-    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, false, NULL, NULL)",
                     [(c[0], c[1], FURIGANA.get(c[0]), KINDS.get(c[0], "301"), c[2], c[3], STREETS.get(c[0], "1-1"),
                       c[4], FIRST) for c in COMPANIES])
+    con.executemany("INSERT INTO h.legal_entities.legal_entity_numbers VALUES (?, ?, NULL, '301', ?, ?, ?, ?, ?, true, ?, ?)",
+                    [(*c[:5], c[5], FIRST, *c[6:]) for c in CLOSED])
     con.execute("""
         CREATE TABLE h.legal_entities.legal_entity_number_changes (legal_entity_number VARCHAR, history_seq BIGINT, is_latest BOOLEAN,
             change_date DATE, name VARCHAR, previous_name VARCHAR, name_kana VARCHAR, kind VARCHAR, prefecture VARCHAR, city_and_county VARCHAR,

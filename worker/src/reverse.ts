@@ -58,7 +58,7 @@ export type Company = {
 /** 法人番号は 13 桁の数字 */
 export const isLegalEntityNumber = (s: string): boolean => /^\d{13}$/.test(s);
 
-const toDate = (d: Date | null): string | null => d?.toISOString().slice(0, 10) ?? null;
+export const toDate = (d: Date | null): string | null => d?.toISOString().slice(0, 10) ?? null;
 
 /** 索引では、旧商号・旧所在地・インボイスを JSON の文字列で持つ (scripts/company-source.ts) */
 const parse = <T>(json: string | null): T | null => (json === null ? null : JSON.parse(json));

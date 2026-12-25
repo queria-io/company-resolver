@@ -2,6 +2,8 @@
 import { type Client } from "./assets";
 import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
+import { perVersion } from "./per-version";
+import { toDate } from "./reverse";
 import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
 
 export type City = Rows["cities"];
@@ -25,6 +27,7 @@ export const RULES = [
   "prefix_owner",
   "former_name",
   "town_match",
+  "closed_company",
 ] as const;
 export type Rule = (typeof RULES)[number];
 
@@ -40,6 +43,10 @@ export type Row = {
   former?: string | null;
   /** 本店所在地の町字の番号 (normalize.ts の townOf)。町字が無い法人と、町字の列の無い索引は null か無し */
   town?: number | null;
+  /** 登記記録が閉鎖された日。現存する法人の行は null か無し */
+  close_date?: Date | null;
+  /** 合併で解散した法人の承継先 */
+  successor_legal_entity_number?: string | null;
 };
 
 export type Evidence = {
@@ -57,10 +64,33 @@ export type Candidate = {
   prefecture: string | null;
   city: string | null;
   local_government_code: string | null;
+  /** closed は登記記録が閉鎖された法人。商号と所在地は閉鎖された時点のもの */
+  status: "active" | "closed";
+  /** 閉鎖日 (YYYY-MM-DD) */
+  close_date: string | null;
+  /** 合併で解散した法人の承継先の法人番号。/v1/reverse で引ける */
+  successor_legal_entity_number: string | null;
   evidence: Evidence;
 };
 
 export type Status = "matched" | "ambiguous" | "candidates" | "not_found";
+
+/** この文字数までの商号は、近い商号の索引で語をすべて引く */
+const SHORT_NAME = 9;
+
+/**
+ * 問い合わせの処理の種類。どの索引で答えが決まるかの割合を数えるために記録する。
+ * 入力した名前と住所、読み取れた市区町村、返した結果は含めない
+ */
+export type QueryKind = {
+  /** exact: 商号が同じ法人だけで答えた。text: 近い商号の索引も読んだ */
+  by: "exact" | "text";
+  status: Status;
+  /** 法人格を除いた商号が SHORT_NAME 文字以下か */
+  short: boolean;
+  /** 住所から市区町村を読み取れたか */
+  city: boolean;
+};
 
 export type Answer = {
   status: Status;
@@ -87,47 +117,33 @@ export const citiesIn = (address: string, cities: readonly City[]): City[] => {
   return hits.filter((c) => c.city_and_county.length === longest);
 };
 
-let cachedCities: City[] | null = null;
-
-/**
- * 市区町村の一覧 (約 1,900 行)。静的アセットはデプロイと一緒にしか変わらないので、isolate の中で 1 回だけ読む。
- * 読み終えた値だけを覚える (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに
- * 決着しない)。失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
- */
-export const loadCities = async (read: Client): Promise<City[]> => {
-  if (cachedCities) return cachedCities;
-  const cities = await read.cities.all();
-  if (cities.length > 0) cachedCities = cities;
-  return cities;
-};
+/** 市区町村の一覧 (約 1,900 行)。索引のバージョンごとに 1 回だけ読む */
+export const loadCities = perVersion(
+  (read: Client): Promise<City[]> => read.cities.all(),
+  (cities) => cities.length === 0,
+);
 
 /** 名前 (市区町村は「都道府県名＋名前」も) から機関を引く表と、その名前の最も長い文字数 */
 export type PublicBodies = { byName: Map<string, PublicBody[]>; longest: number };
 
-let cachedBodies: PublicBodies | null = null;
-
-/**
- * 国の機関と地方公共団体の一覧 (約 8,000 件)。isolate の中で 1 回だけ読む。読み終えた値だけを覚える
- * (読んでいる途中の Promise を別のリクエストに渡すと、渡したリクエストが先に終わったときに決着しない)。
- * 失敗したときと空だったときは覚えない (次の問い合わせで読み直す)
- */
-export const loadPublicBodies = async (read: Client): Promise<PublicBodies> => {
-  if (cachedBodies) return cachedBodies;
-  const rows = await read.public_bodies.all();
-  const byName = new Map<string, PublicBody[]>();
-  const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
-  for (const b of rows) {
-    add(b.core, b);
-    // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
-    if (b.prefixed_core) add(b.prefixed_core, b);
-  }
-  const bodies = {
-    byName,
-    longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)),
-  };
-  if (byName.size > 0) cachedBodies = bodies;
-  return bodies;
-};
+/** 国の機関と地方公共団体の一覧 (約 8,000 件)。索引のバージョンごとに 1 回だけ読む */
+export const loadPublicBodies = perVersion(
+  async (read: Client): Promise<PublicBodies> => {
+    const rows = await read.public_bodies.all();
+    const byName = new Map<string, PublicBody[]>();
+    const add = (key: string, b: PublicBody) => byName.set(key, [...(byName.get(key) ?? []), b]);
+    for (const b of rows) {
+      add(b.core, b);
+      // 市区町村などは都道府県名を付けて書かれることがある (東京都千代田区役所)
+      if (b.prefixed_core) add(b.prefixed_core, b);
+    }
+    return {
+      byName,
+      longest: Math.max(0, ...[...byName.keys()].map((k) => Array.from(k).length)),
+    };
+  },
+  ({ byName }) => byName.size === 0,
+);
 
 /** 入力の先頭と一致した機関と、その名前の文字数 */
 type Parent = { bodies: PublicBody[]; length: number };
@@ -264,6 +280,9 @@ const answerOf = (
         (p.local_government_code === null ? undefined : cityOf.get(p.local_government_code))
           ?.city_and_county ?? null,
       local_government_code: p.local_government_code,
+      status: p.close_date ? "closed" : "active",
+      close_date: toDate(p.close_date ?? null),
+      successor_legal_entity_number: p.successor_legal_entity_number ?? null,
       evidence: {
         name:
           label ??
@@ -477,6 +496,13 @@ const byName = async (read: Client, q: Query, key: string): Promise<Row[]> => {
   return q.on("former_name") ? rows : rows.filter((row) => !row.former);
 };
 
+/** closed_company: 商号の本体と法人格 (住所の市区町村が分かれば市区町村も) が入力と同じ、閉鎖した法人 */
+const closedOf = async (read: Client, q: Query): Promise<Row[]> => {
+  if (!q.on("closed_company") || !q.core) return [];
+  const rows: Row[] = await read.closed_names.byName(q.core);
+  return rows.filter((p) => q.legalOk(p) && cityMatches(q, p));
+};
+
 /** 商号の本体が近い法人 */
 const byText = (read: Client, q: Query): Promise<TextCandidates> =>
   nameCandidates(read.exact_names.byText, q.core, {
@@ -489,6 +515,7 @@ const answerByFuzzy = (
   q: Query,
   cityOf: ReadonlyMap<string, City>,
   exact: readonly Row[],
+  closed: readonly Row[],
   candidates: TextCandidates,
   owner: Owner | null,
 ): Answer => {
@@ -521,7 +548,9 @@ const answerByFuzzy = (
   for (const hit of local) {
     if (!best.has(hit.key) || hit.score > best.get(hit.key)!.score) best.set(hit.key, hit);
   }
-  const sorted = [...best.values()]
+  // closed_company: 商号が同じ閉鎖した法人も、同じ点数で並べる
+  const closedHits = closed.map((row) => ({ row, score: 0, ed: 0 }));
+  const sorted = [...best.values(), ...closedHits]
     .map(({ row: p, score, ed }) => {
       const r = {
         p,
@@ -536,6 +565,7 @@ const answerByFuzzy = (
     .sort(
       (a, b) =>
         a.cost - b.cost ||
+        Number(Boolean(a.p.close_date)) - Number(Boolean(b.p.close_date)) ||
         a.ed - b.ed ||
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
@@ -547,7 +577,8 @@ const answerByFuzzy = (
   const top = ranked[0];
   const sameCount =
     candidates.queryScore !== null || exact.length > 0 ? sameOf(q, exact).length : null;
-  const byOwner = owner === null ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
+  const byOwner =
+    owner === null || closed.length > 0 ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
   if (byOwner) return byOwner;
   // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があれば、商号が同じでも 1 件に決めない
   const townRival =
@@ -555,7 +586,12 @@ const answerByFuzzy = (
     townMismatch(q, top.p) &&
     ranked.some((r) => r !== top && r.ed <= 1 && townOk(q, r.p));
   const isExact =
-    top !== undefined && top.ed === 0 && top.legal && cityMatches(q, top.p) && !townRival;
+    top !== undefined &&
+    top.ed === 0 &&
+    top.legal &&
+    cityMatches(q, top.p) &&
+    !townRival &&
+    !top.p.close_date;
   // 商号が同じ条件の法人が 1 件なら matched (ふつうは answerByExact で答えている)、複数なら ambiguous
   const status: Status = isExact
     ? sameCount === 1
@@ -577,6 +613,7 @@ export const forwardMany = async (
   cities: readonly City[],
   inputs: readonly Input[],
   off: ReadonlySet<Rule> = new Set(),
+  note?: (kind: QueryKind) => void,
 ): Promise<Answer[]> => {
   const queries = inputs.map((input) => queryOf(input, cities, off));
   const cityOf = new Map(cities.map((c) => [c.local_government_code, c]));
@@ -588,20 +625,30 @@ export const forwardMany = async (
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
     const found = answerByExact(q, cityOf, rows[i]);
+    const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
+      by,
+      status,
+      short: Array.from(q.core).length <= SHORT_NAME,
+      city: q.cityCodes.size > 0,
+    });
     if (found) {
+      note?.(kind("exact", found.status));
       answers.push(found);
       continue;
     }
     const usesOwner = q.on("prefix_owner") && q.lf === null && rows[i].length === 0;
-    const [candidates, owner] = await Promise.all([
+    const [candidates, closed, owner] = await Promise.all([
       byText(read, q),
+      closedOf(read, q),
       usesOwner
         ? loadPublicBodies(read).then((bodies) =>
             ownerOf(q.core, bodies, (key) => byName(read, q, key)),
           )
         : null,
     ]);
-    answers.push(answerByFuzzy(q, cityOf, rows[i], candidates, owner));
+    const answer = answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner);
+    note?.(kind("text", answer.status));
+    answers.push(answer);
   }
   return answers;
 };
@@ -612,4 +659,5 @@ export const forward = async (
   cities: readonly City[],
   input: Input,
   off: ReadonlySet<Rule> = new Set(),
-): Promise<Answer> => (await forwardMany(read, cities, [input], off))[0];
+  note?: (kind: QueryKind) => void,
+): Promise<Answer> => (await forwardMany(read, cities, [input], off, note))[0];

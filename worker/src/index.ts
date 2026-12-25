@@ -4,7 +4,7 @@ import { publishedFile } from "./published";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import { type ApiBindings, apiApp, fail, tierOf } from "./api/app";
+import { type ApiBindings, apiApp, fail, rows, tierOf } from "./api/app";
 import { ApiError, errorResponse } from "./api/errors";
 import { rejectUnknown } from "./api/parameters";
 import plan from "./layout-plan.json";
@@ -19,7 +19,7 @@ import {
   sourceOf,
 } from "./attribution";
 import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
-import { forward, forwardMany, type Input, loadCities } from "./forward";
+import { forward, forwardMany, type Input, loadCities, type QueryKind } from "./forward";
 import {
   consumeJobs,
   createJob,
@@ -39,7 +39,9 @@ import { DOCS_HTML, openapi } from "./openapi";
 export type Env = DataEnv &
   ApiBindings & {
     /** 正引きと逆引きの索引。Worker と一緒にデプロイした静的アセット (sdb build が public/data/ に置く) */
-    ASSETS: Fetcher;
+    ASSETS?: Fetcher;
+    /** 正引きと逆引きの索引を置いた R2 (sdb deploy)。あれば ASSETS の代わりに読む */
+    INDEX?: R2Bucket;
     SDB_PUBLISHED_TOKEN?: string;
     LAYOUT_METRICS?: AnalyticsEngineDataset;
     /** IP ごとの、まとめて照合する回数の上限。テストでは無い */
@@ -70,6 +72,9 @@ type AppEnv = { Bindings: Env };
 
 const app = apiApp<AppEnv>("company-resolver", undefined, {
   sessionPaths: ["/v1/autocomplete"],
+  units: {
+    "/v1/forward/batch": (body, query) => rows(body.queries ?? query.getAll("name"), MAX_BATCH),
+  },
 });
 const forwardParams = ["name", "address", "limit"];
 
@@ -101,7 +106,7 @@ const inputOf = (name: unknown, address: unknown, limit: unknown): Input | strin
   return { name: name.trim(), address: address?.trim() || undefined, limit: n };
 };
 
-/** 静的アセットの索引を読む口と、読んだファイルの数・量 */
+/** 索引を読む口と、読んだファイルの数・量 */
 const probe = "revision" in plan ? createProbe(plan as Plan, () => {}) : undefined;
 const assets = async (env: Env, kind?: "single" | "batch") => {
   const log: AssetLog = { reads: 0, bytes: 0 };
@@ -116,7 +121,7 @@ const assets = async (env: Env, kind?: "single" | "batch") => {
   return {
     read,
     log,
-    version: manifest.version,
+    version: manifest.sourceVersion,
     finish: () =>
       active?.finish((s: Summary) =>
         sink?.writeDataPoint({
@@ -135,12 +140,16 @@ const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
   c.header("X-Asset-Bytes", String(log.bytes));
 };
 
+/** 問い合わせの処理の種類をログに書く。入力した名前と住所、返した結果は書かない */
+const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
+  console.log(JSON.stringify({ forward: true, via, ...kind }));
+
 app.get("/v1/forward", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
   if (typeof input === "string") return fail("invalid_request", input);
   const { read, log, version, finish } = await assets(c.env, "single");
-  const answer = await forward(read, await loadCities(read), input);
+  const answer = await forward(read, await loadCities(read), input, undefined, logKind("single"));
   finish();
   assetHeaders(c, log);
   return c.json({ ...answer, source: forwardSource(version) });
@@ -189,7 +198,13 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
     return fail("rate_limited", RATE_LIMITED);
   }
   const { read, log, version, finish } = await assets(c.env, "batch");
-  const answers = await forwardMany(read, await loadCities(read), inputs);
+  const answers = await forwardMany(
+    read,
+    await loadCities(read),
+    inputs,
+    undefined,
+    logKind("batch"),
+  );
   finish();
   assetHeaders(c, log);
   const source = forwardSource(version);
@@ -252,7 +267,7 @@ app.post("/v1/jobs", async (c) => {
   if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
-  const { version, revision } = await loadIndex(indexFiles(c.env));
+  const { sourceVersion: version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
   const job = await createJob(c.env, body, {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",

@@ -4,7 +4,14 @@
 // - チャンクのメッセージ: 正引きして結果のチャンクを R2 に置き、セグメントのチャンクがそろえば結果のセグメントに連結する
 // 処理に失敗し続けたメッセージは dead letter のキューに移り、その行を status error にして結果を置く (ジョブを必ず終わらせる)。
 // 結果は結果のセグメントを順に連結して返す
-import { type AssetLog, type IndexEnv, indexFiles, loadIndex, database } from "./assets";
+import {
+  type AssetLog,
+  type Files,
+  type IndexEnv,
+  indexFiles,
+  loadIndex,
+  database,
+} from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type Answer, forwardMany, loadCities } from "./forward";
@@ -75,6 +82,9 @@ const RESULT_COLUMNS = [
   "name_evidence",
   "invoice_registration_number",
   "invoice_status",
+  "legal_entity_status",
+  "close_date",
+  "successor_legal_entity_number",
 ];
 
 const MAX_RESTARTS = 3;
@@ -359,6 +369,9 @@ const resultValues = (
     top?.evidence.name ?? null,
     company?.invoice?.registration_number ?? null,
     company?.invoice?.status ?? null,
+    top?.status ?? null,
+    top?.close_date ?? null,
+    top?.successor_legal_entity_number ?? null,
   ];
 };
 
@@ -429,7 +442,16 @@ const completeSegment = async (env: Pick<JobEnv, "JOBS">, job: Job, segment: num
   });
 };
 
-// 一時的な読取失敗と区別し、別の版で残りだけを処理したり、DLQ で error 行にしない。
+/**
+ * ジョブの照合に使う目録。索引が R2 にあるときは、この isolate が前のバージョンを覚えていることがあるので、
+ * ジョブのバージョンと違えば使用中のものを確かめ直す (古い isolate がジョブをやり直させないため)
+ */
+async function manifestFor(files: Files, job: Job) {
+  const manifest = await loadIndex(files);
+  return manifest.revision === job.revision ? manifest : loadIndex(files, { latest: true });
+}
+
+// 一時的な読取失敗と区別し、別のバージョンで残りだけを処理したり、DLQ で error 行にしない。
 async function restartIfChanged(
   env: JobEnv,
   { job, etag }: Snapshot,
@@ -440,7 +462,7 @@ async function restartIfChanged(
   if (
     job.version &&
     job.revision &&
-    job.version === manifest.version &&
+    job.version === manifest.sourceVersion &&
     job.revision === manifest.revision
   )
     return false;
@@ -450,7 +472,7 @@ async function restartIfChanged(
     await completeSegment(env, job, segment);
     return true;
   }
-  if (!manifest.version || !manifest.revision) throw Error("missing bundled snapshot");
+  if (!manifest.sourceVersion || !manifest.revision) throw Error("missing bundled snapshot");
   const generation = job.generation ?? 0;
   const next: Job =
     generation >= MAX_RESTARTS
@@ -458,7 +480,7 @@ async function restartIfChanged(
       : {
           ...job,
           generation: generation + 1,
-          version: manifest.version,
+          version: manifest.sourceVersion,
           revision: manifest.revision,
           pendingDispatch: taskKey({ id: job.id, generation, segment, chunk }),
         };
@@ -483,7 +505,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
   const { job } = snapshot;
   const { id, segment, chunk } = task;
   const files = indexFiles(env);
-  const manifest = await loadIndex(files);
+  const manifest = await manifestFor(files, job);
   if (await restartIfChanged(env, snapshot, manifest, segment, chunk)) return;
   const rows = await chunkRows(env, job, segment, chunk);
   // 入力が無いときは失敗にする (やり直しを使い切ると dead letter のキューで行を error にする)
@@ -520,7 +542,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
     ]);
   });
   await env.JOBS.put(chunkKey(runId(job), segment, chunk), lines.join(""), {
-    customMetadata: { reverse_version: manifest.version },
+    customMetadata: { reverse_version: manifest.sourceVersion },
   });
   await completeSegment(env, job, segment);
 };
@@ -545,7 +567,7 @@ export const failMessage = async (env: JobEnv, message: JobMessage): Promise<voi
     await restartIfChanged(
       env,
       snapshot,
-      await loadIndex(indexFiles(env)),
+      await manifestFor(indexFiles(env), job),
       message.segment,
       message.kind === "chunk" ? message.chunk : undefined,
     )
