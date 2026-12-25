@@ -19,7 +19,7 @@ import {
   sourceOf,
 } from "./attribution";
 import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
-import { forward, forwardMany, type Input, loadCities } from "./forward";
+import { forward, forwardMany, type Input, loadCities, type QueryKind } from "./forward";
 import {
   consumeJobs,
   createJob,
@@ -137,12 +137,16 @@ const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
   c.header("X-Asset-Bytes", String(log.bytes));
 };
 
+/** 問い合わせの処理の種類をログに書く。入力した名前と住所、返した結果は書かない */
+const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
+  console.log(JSON.stringify({ forward: true, via, ...kind }));
+
 app.get("/v1/forward", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
   if (typeof input === "string") return fail("invalid_request", input);
   const { read, log, version, finish } = await assets(c.env, "single");
-  const answer = await forward(read, await loadCities(read), input);
+  const answer = await forward(read, await loadCities(read), input, undefined, logKind("single"));
   finish();
   assetHeaders(c, log);
   return c.json({ ...answer, source: forwardSource(version) });
@@ -191,7 +195,13 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
     return fail("rate_limited", RATE_LIMITED);
   }
   const { read, log, version, finish } = await assets(c.env, "batch");
-  const answers = await forwardMany(read, await loadCities(read), inputs);
+  const answers = await forwardMany(
+    read,
+    await loadCities(read),
+    inputs,
+    undefined,
+    logKind("batch"),
+  );
   finish();
   assetHeaders(c, log);
   const source = forwardSource(version);

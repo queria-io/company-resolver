@@ -1,5 +1,5 @@
 import { createExecutionContext, env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { assetFiles, database } from "../src/assets";
 import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
@@ -29,6 +29,25 @@ describe("/v1/forward", () => {
       legal_entity_number: "1000000000001",
       evidence: { name: "exact", legal_form: "exact", city: "exact" },
     });
+  });
+
+  it("問い合わせの種類をログに書き、入力した名前と住所は書かない", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((line) => lines.push(String(line)));
+    await forward({ name: "株式会社クエリア", address: "東京都千代田区紀尾井町1-3" });
+    spy.mockRestore();
+    const kinds = lines.map((line) => JSON.parse(line)).filter((line) => line.forward);
+    expect(kinds).toEqual([
+      {
+        forward: true,
+        via: "single",
+        by: "exact",
+        status: "matched",
+        short: true,
+        city: true,
+      },
+    ]);
+    expect(lines.join("")).not.toMatch(/クエリア|紀尾井町|13101/);
   });
 
   it("住所が無く同じ商号が複数あれば ambiguous で、その数を返す", async () => {
