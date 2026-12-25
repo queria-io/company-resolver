@@ -1,5 +1,4 @@
-import { hash } from "static-db-builder";
-import { open, type Read } from "static-db-builder/reader";
+import { hash, open, type Read } from "static-db-builder/engine/parquet/internals";
 import type { AssetLog } from "./assets";
 
 type Kind = "single" | "batch";
