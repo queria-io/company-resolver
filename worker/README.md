@@ -115,7 +115,7 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 
 stg の Worker は、静的アセットの代わりに R2 のバケット `company-resolver-index-stg` の索引を読む（バインディング `INDEX`）。`INDEX` があれば R2 を、無ければ `ASSETS` を読む（[src/assets.ts](src/assets.ts)）。R2 用の生成コードは [src/sdb.r2.generated.ts](src/sdb.r2.generated.ts)。
 
-`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。検索検査では本番の索引と比較するので、本番の `SDB_PUBLISHED_TOKEN` も設定する。比較できる公開中の索引がないときは、上の `SDB_INITIAL_BUILD=1` を付ける。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときは、`pnpm index:stg` の後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。SDB を上げて索引の形式が変わったときも同じ。先に Worker をデプロイすると、読める索引が R2 に無いので検索が失敗する。
+`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。検索検査では本番の索引と比較するので、本番の `SDB_PUBLISHED_TOKEN` も設定する。比較できる公開中の索引がないときは、上の `SDB_INITIAL_BUILD=1` を付ける。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときと、SDB を上げて索引の形式が変わったときは、`pnpm index:stg --update` を実行する。`--update` がないと、今の Worker が新しい索引を読めないので、R2 に置く前に止まる。その後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。先に Worker をデプロイすると、読める索引が R2 に無いので検索が失敗する。
 
 毎週月曜 5:00 JST に [.github/workflows/index-stg.yml](../.github/workflows/index-stg.yml) が `SDB_INITIAL_BUILD=1` を付けて実行する。データが更新されると検索の結果も変わるので、公開中の索引とは比較しない。代わりに、`bench` の 117 件がエラーなく検索できることと、決まった 1 社を会社名と法人番号の両方から引けることを確かめ、どちらかに失敗したら切り替えない。成功したら、新しい 3 つと使用中のものを残して、古いバージョンを R2 から消す。数えるのは、検索の設定と列が同じバージョンの中だけで、設定を変える前のものは残る。Actions の画面から手動でも実行できる。
 

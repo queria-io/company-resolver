@@ -9,7 +9,8 @@ it("allows private reads only at the pinned revision", async () => {
       fetch: async (req: Request) => {
         const path = new URL(req.url).pathname;
         if (path === "/data/version.json") return Response.json({ revision });
-        return path === "/data/aaaaaaaaaaaaaaaa/parquet/items/byId/1.parquet"
+        return path === "/data/aaaaaaaaaaaaaaaa/parquet/items/byId/1.parquet" ||
+          path === "/data/aaaaaaaaaaaaaaaa/parquet/items/byText/hot/3/12.parquet"
           ? new Response("content")
           : new Response(null, { status: 404 });
       },
@@ -33,4 +34,6 @@ it("allows private reads only at the pinned revision", async () => {
   expect((await get(folder + "/1.parquet", '"older"')).status).toBe(412);
   expect((await get(folder + "/2.parquet", tag)).status).toBe(204);
   expect(await (await get(folder + "/1.parquet", tag)).text()).toBe("content");
+  const byRegion = "aaaaaaaaaaaaaaaa/parquet/items/byText/hot/3/12.parquet";
+  expect((await get(byRegion, tag)).status).toBe(200);
 });
