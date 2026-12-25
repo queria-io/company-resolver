@@ -8,7 +8,7 @@
 GET /v1/forward?name=株式会社クエリア&address=東京都千代田区紀尾井町1-3&limit=5
 ```
 
-`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
+`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・法人の状態 `status`（`active` / `closed`）・`close_date`・`successor_legal_entity_number`・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
 
 複数の企業をまとめて照合するときは、`POST /v1/forward/batch` の `queries` に配列を渡します。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。応答の `results` には、各入力に対する単件の正引きと同じ応答が入力順に並びます。IP ごとに 1 分 10 回まで（`BATCH_LIMITER`）。
 
@@ -38,7 +38,7 @@ GET /v1/autocomplete?name=クエリア&limit=10
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
 GET  /v1/jobs/{id}          # status（running / done / restart_required）・rows・processed_rows・expires_at
-GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
+GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・company_status・close_date・successor_legal_entity_number を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
 ```
 
 結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
@@ -96,6 +96,7 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 | `exact_names.byText.terms` | `parquet/exact_names/byText/terms/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF |
 | `exact_names.byText.rare` | `parquet/exact_names/byText/rare/{shard}.parquet` | 地域分割しない bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき） |
 | `exact_names.byText.hot` | `parquet/exact_names/byText/hot/{group}/{bucket}.parquet` | 語ごとのファイルが大きく、全国検索の上限も超えた bigram の法人。市区町村コードのハッシュで分割し、未設定は専用区画に置く |
+| `closed_names.byName` | `parquet/closed_names/byName/{shard}.parquet` | 商号の本体ごとの閉鎖した法人（商号・法人格・local_government_code・町字の番号・閉鎖日・承継先）。完全一致で決まらないときだけ読む |
 | `cities.all` | `parquet/cities/all.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
 | `autocomplete_dense_prefixes.all` | `parquet/autocomplete_dense_prefixes/all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
 | `autocomplete_top_candidates.byPrefix` | `parquet/autocomplete_top_candidates/byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |

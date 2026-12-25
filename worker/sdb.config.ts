@@ -31,6 +31,10 @@ export default {
         access: nameSearch,
       }),
     },
+    // 閉鎖した法人。商号の本体が同じ法人だけを引く
+    closed_names: {
+      byName: exact("core", { order: ["local_government_code", "legal_entity_number"] }),
+    },
     cities: { all: all({ order: ["local_government_code"] }) },
     public_bodies: { all: all({ order: ["legal_entity_number"] }) },
     autocomplete_dense_prefixes: { all: all({ order: ["prefix"] }) },

@@ -82,6 +82,9 @@ const RESULT_COLUMNS = [
   "name_evidence",
   "invoice_registration_number",
   "invoice_status",
+  "company_status",
+  "close_date",
+  "successor_legal_entity_number",
 ];
 
 const MAX_RESTARTS = 3;
@@ -366,6 +369,9 @@ const resultValues = (
     top?.evidence.name ?? null,
     company?.invoice?.registration_number ?? null,
     company?.invoice?.status ?? null,
+    top?.status ?? null,
+    top?.close_date ?? null,
+    top?.successor_legal_entity_number ?? null,
   ];
 };
 

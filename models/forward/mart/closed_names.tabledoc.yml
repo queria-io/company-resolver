@@ -1,0 +1,35 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 商号が同じ閉鎖した法人
+  en: Closed corporations by exact name
+description:
+  ja: |-
+    正規化した商号の本体ごとの、登記記録が閉鎖された法人の一覧です。正引きで、入力の法人が閉鎖していることと承継先を示すのに使います。
+  en: |-
+    A list of corporations whose registry records are closed, for each normalized core name. Forward lookup uses it to show that the corporation in the input is closed, and its successor.
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: core
+    title: 商号の本体
+    description: "法人格などを除いて正規化した商号"
+  - name: local_government_code
+    title: 全国地方公共団体コード
+    description: "閉鎖された時点の本店所在地の市区町村"
+  - name: legal_entity_number
+    title: 法人番号
+  - name: legal_form
+    title: 法人格
+    description: "株式会社・有限会社・合同会社・合資会社・合名会社。それ以外は NULL"
+  - name: name
+    title: 商号
+    description: "NFKC で正規化した商号"
+  - name: town
+    title: 町字の番号
+    description: "本店所在地の町字の番号（names.company_names の town と同じ規則）。町字が無ければ NULL"
+  - name: close_date
+    title: 登記記録の閉鎖等年月日
+  - name: successor_legal_entity_number
+    title: 承継先法人番号
+    description: "合併で解散した法人の承継先。記録がなければ NULL"

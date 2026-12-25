@@ -1,0 +1,32 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 閉鎖した法人の商号（正規化済み）
+  en: Names of closed corporations (normalized)
+description:
+  ja: |-
+    登記記録が閉鎖された法人の商号を NFKC で正規化したものと、本店所在地の市区町村、閉鎖日、承継先です。商号と所在地は閉鎖された時点のものです。
+  en: |-
+    Registered names of corporations whose registry records are closed, normalized with NFKC, together with the city of the head office, the closing date and the successor. The name and address are those at the time of closure.
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: legal_entity_number
+    title: 法人番号
+    description: "13 桁"
+  - name: name
+    title: 商号
+    description: "NFKC で正規化した商号"
+  - name: local_government_code
+    title: 全国地方公共団体コード
+    description: "6 桁（検査数字あり）"
+  - name: street_number
+    title: 丁目番地等
+  - name: close_date
+    title: 登記記録の閉鎖等年月日
+  - name: successor_legal_entity_number
+    title: 承継先法人番号
+    description: "合併で解散した法人の承継先。記録がなければ NULL"
+  - name: town
+    title: 町字の番号
+    description: "本店所在地の町字の番号（names.company_names の town と同じ規則）。町字が無ければ NULL"
