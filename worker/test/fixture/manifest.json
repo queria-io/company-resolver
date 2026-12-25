@@ -2,7 +2,7 @@
   "version": "019a3c4e-0000-7000-8000-000000000000",
   "tables": {
     "reverse.securities": [
-      "reverse/securities__dbt_tmp/ducklake-01a2a56b-adaf-7c7f-a8c0-25eda034385f.parquet"
+      "reverse/securities__dbt_tmp/ducklake-01a2abf6-880c-7e99-9e65-5229d3e01d2d.parquet"
     ]
   }
 }

@@ -20,9 +20,9 @@ export function createProbe(plan: Plan, emit: (value: Summary) => void) {
   if (![plan.revision, plan.candidate].every((r) => /^[a-f0-9]{64}$/.test(r)))
     throw Error("invalid revision");
   for (const name of [
-    "exact_names_byName",
-    "exact_names_byText_terms",
-    "exact_names_byText_rare",
+    "exact_names.byName",
+    "exact_names.byText.terms",
+    "exact_names.byText.rare",
   ]) {
     const table = plan.tables[name];
     if (

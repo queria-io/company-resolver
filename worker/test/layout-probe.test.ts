@@ -12,14 +12,13 @@ const plan = {
   revision,
   candidate: "b".repeat(64),
   tables: {
-    exact_names_byName: ordinary,
-    exact_names_byText_terms: ordinary,
-    exact_names_byText_rare: { buckets: 1, sizes: [0, 25], large: { private: 1 } },
+    "exact_names.byName": ordinary,
+    "exact_names.byText.terms": ordinary,
+    "exact_names.byText.rare": { buckets: 1, sizes: [0, 25], large: { private: 1 } },
   },
 };
 const manifest = {
   version: "v",
-  sdb: 1,
   tables: Object.fromEntries(
     Object.keys(plan.tables).map((name) => [
       name,
@@ -27,7 +26,6 @@ const manifest = {
         kind: "hash" as const,
         key: "key",
         buckets: 1,
-        path: "data/parquet/" + name,
         hash: "bucket[1]",
       },
     ]),
@@ -42,16 +40,16 @@ async function run(
   const { reader, finish } = probe.start(log, kind, pin);
   const db = reader(manifest, destination);
   const read = async () => [];
-  await db.getMany(read, "exact_names_byText_terms", ["secret", "other"]);
-  await db.get(read, "exact_names_byText_terms", "secret");
+  await db.getMany(read, "exact_names.byText.terms", ["secret", "other"]);
+  await db.get(read, "exact_names.byText.terms", "secret");
   const stream = Object.assign(async () => [], { uncached: true as const });
   // Extra lookups use the same table as cached exact matches.
-  await db.get(read, "exact_names_byName", "extra");
-  await db.get(read, "exact_names_byName", "extra");
-  await db.get(stream, "exact_names_byName", "extra");
-  await db.get(stream, "exact_names_byText_rare", "private");
-  await db.get(stream, "exact_names_byText_rare", "private");
-  await db.get(stream, "exact_names_byText_rare", "missing");
+  await db.get(read, "exact_names.byName", "extra");
+  await db.get(read, "exact_names.byName", "extra");
+  await db.get(stream, "exact_names.byName", "extra");
+  await db.get(stream, "exact_names.byText.rare", "private");
+  await db.get(stream, "exact_names.byText.rare", "private");
+  await db.get(stream, "exact_names.byText.rare", "missing");
 
   finish();
   finish();
@@ -84,7 +82,7 @@ it("再利用しない読み手でも、同時に読む同じファイルは1回
   for (let i = 0; i < 20; i++) {
     const { reader, finish } = probe.start({ reads: 0, bytes: 0 }, "single", revision);
     const db = reader(manifest, destination);
-    const get = () => db.get(stream, "exact_names_byText_rare", "private");
+    const get = () => db.get(stream, "exact_names.byText.rare", "private");
     await Promise.all([get(), get()]);
     await get();
     finish();
@@ -105,7 +103,10 @@ it("専用ファイルがないサイズ表を拒否する", () => {
     createProbe(
       {
         ...plan,
-        tables: { ...plan.tables, exact_names_byText_rare: { ...ordinary, large: { private: 1 } } },
+        tables: {
+          ...plan.tables,
+          "exact_names.byText.rare": { ...ordinary, large: { private: 1 } },
+        },
       },
       () => {},
     ),
@@ -117,17 +118,19 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
   const probe = createProbe(plan, (x) => rows.push(x));
   const layout = {
     ...manifest,
-    filtered: { exact_names_byText_rare: { common: 1 } },
+    filtered: { "exact_names.byText.rare": { common: 1 } },
     tables: {
       ...manifest.tables,
-      exact_names_byText_rare: { ...manifest.tables.exact_names_byText_rare, filterBy: "region" },
-      exact_names_byText_hot: {
+      "exact_names.byText.rare": {
+        ...manifest.tables["exact_names.byText.rare"],
+        filterBy: "region",
+      },
+      "exact_names.byText.hot": {
         kind: "filtered",
         group: "key",
         column: "region",
         buckets: 1,
         hash: "bucket[1]",
-        path: "data/parquet/exact_names_byText_hot",
       },
     },
   } as const;
@@ -139,8 +142,8 @@ it("地域指定を読み手に渡し、変更のない地域ファイルの費�
     const filter = new Set(["north"]);
     const results =
       i % 2
-        ? db.get(read, "exact_names_byText_rare", "common", filter)
-        : db.getMany(read, "exact_names_byText_rare", ["common"], filter);
+        ? db.get(read, "exact_names.byText.rare", "common", filter)
+        : db.getMany(read, "exact_names.byText.rare", ["common"], filter);
     expect(await results).toEqual([expected]);
     finish();
   }
