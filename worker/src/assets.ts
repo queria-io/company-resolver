@@ -1,7 +1,11 @@
 import { search as bundled } from "./sdb.generated.ts";
 import { search as stored } from "./sdb.r2.generated.ts";
-import { createTableClient, loadManifest, type Manifest } from "static-db-builder/client";
-import type { Layout, open } from "static-db-builder/reader";
+import { loadManifest, type Manifest } from "static-db-builder/client";
+import {
+  createTableClient,
+  type Layout,
+  type open,
+} from "static-db-builder/engine/parquet/internals";
 import { setVersion } from "./per-version";
 
 /** Parquet の表の分け方。目録のうち、SDB の Parquet エンジンが書いた部分 */

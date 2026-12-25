@@ -138,7 +138,7 @@ export const search = {
       { namespace: "companies" },
     ),
   },
-  destination: {"host":{"delivery":"bundled","maxFiles":100000,"reserveFiles":5000,"maxFile":26214400,"range":false,"latencyMs":null},"path":"data","manifest":"version.json","pin":{"bundled":true}},
+  destination: {"host":{"delivery":"bundled","maxFiles":100000,"reserveFiles":5000,"maxFile":26214400,"range":false},"path":"data","manifest":"version.json","pin":{"bundled":true}},
 } as const;
 
 /** Client passed to check.expect and check.answer. */
