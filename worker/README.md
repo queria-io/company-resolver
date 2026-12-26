@@ -55,7 +55,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 キューと結果は実行ごとに分ける。旧世代の遅延・再配信や DLQ からの処理は新しい結果に含めない。版の変更が続く場合の無限ループを防ぐため、自動再実行は最大 3 回。さらに変更があると restart_required で停止し、結果取得は 409 (job_restart_required) になる。この場合だけ、版が安定してから元の CSV 全体と同じオプションで新しいジョブを作成する。
 
-エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。メッセージは英語。
+エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`method_not_allowed`（405）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。メッセージは英語。
 
 仕様書は `/openapi.json`、人が読む形は `/docs`（`/` は `/docs` へ転送する）。中身は `src/openapi.ts` に書き、`test/api.test.ts` が経路と仕様書のパスがそろっていることを確認する。
 

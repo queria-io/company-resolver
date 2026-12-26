@@ -4,7 +4,7 @@ import { publishedFile } from "./published";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import { type ApiBindings, apiApp, fail, rows, tierOf } from "./api/app";
+import { type ApiBindings, apiApp, fail, reject, rows, tierOf } from "./api/app";
 import { ApiError, errorResponse } from "./api/errors";
 import { rejectUnknown } from "./api/parameters";
 import plan from "./layout-plan.json";
@@ -83,8 +83,9 @@ const RATE_LIMITED = "Too many calls. Wait a little and call again";
 /** limit を 1〜max の整数として読む。無ければ既定。誤りは文言を返す */
 const limitOf = (limit: unknown, max: number): number | string => {
   if (limit === undefined || limit === null || limit === "") return DEFAULT_LIMIT;
-  const n = Number(limit);
-  return Number.isInteger(n) && n >= 1 && n <= max
+  // クエリの文字列は 10 進の整数だけを受ける (Number は true・[5]・0x5・1e1 なども読む)
+  const n = typeof limit === "string" && /^\d+$/.test(limit.trim()) ? Number(limit) : limit;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max
     ? n
     : `limit must be an integer from 1 to ${max}`;
 };
@@ -356,6 +357,20 @@ app.get("/v1/securities/:code{.+}", async (c) => {
   const attribution = country === "US" ? [SEC_ATTRIBUTION] : [EDINET_ATTRIBUTION];
   return c.json({ code, country, companies, source: sourceOf(lookup.version, attribution) });
 });
+
+// 経路はあるが、メソッドが違う
+for (const [path, allow] of [
+  ["/v1/forward", "GET"],
+  ["/v1/forward/batch", "GET, POST"],
+  ["/v1/autocomplete", "GET"],
+  ["/v1/reverse", "GET"],
+  ["/v1/securities/:code{.+}", "GET"],
+  ["/v1/jobs", "POST"],
+  ["/v1/jobs/:id", "GET"],
+  ["/v1/jobs/:id/result", "GET"],
+] as const) {
+  app.all(path, () => reject("method_not_allowed", `Use ${allow}`, { Allow: allow }));
+}
 
 // 仕様書。/ は仕様書を見せる
 app.get("/openapi.json", (c) => c.json(openapi, 200, { "Cache-Control": "public, max-age=3600" }));
