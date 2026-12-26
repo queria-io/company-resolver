@@ -51,6 +51,21 @@ describe("API の共通の決めごと", () => {
     });
   });
 
+  it.each([true, [5], "0x5", "1e1", 1.5, 21])("整数でない limit を拒否する (%j)", async (limit) => {
+    const res = await app.request(
+      "/v1/forward/batch",
+      { method: "POST", body: JSON.stringify({ queries: [{ name: "クエリア", limit }] }) },
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: {
+        code: "invalid_request",
+        message: "queries[0]: limit must be an integer from 1 to 20",
+      },
+    });
+  });
+
   it("候補の検索では key と session を受け付ける", async () => {
     const res = await app.request(
       "/v1/autocomplete?name=クエリア&key=test&session=abcdefgh",

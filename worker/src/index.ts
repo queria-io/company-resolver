@@ -83,8 +83,9 @@ const RATE_LIMITED = "Too many calls. Wait a little and call again";
 /** limit を 1〜max の整数として読む。無ければ既定。誤りは文言を返す */
 const limitOf = (limit: unknown, max: number): number | string => {
   if (limit === undefined || limit === null || limit === "") return DEFAULT_LIMIT;
-  const n = Number(limit);
-  return Number.isInteger(n) && n >= 1 && n <= max
+  // クエリの文字列は 10 進の整数だけを受ける (Number は true・[5]・0x5・1e1 なども読む)
+  const n = typeof limit === "string" && /^\d+$/.test(limit.trim()) ? Number(limit) : limit;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max
     ? n
     : `limit must be an integer from 1 to ${max}`;
 };
