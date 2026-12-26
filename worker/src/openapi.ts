@@ -115,15 +115,28 @@ const schemas = {
       "prefecture",
       "city",
       "local_government_code",
+      "status",
+      "close_date",
+      "successor_legal_entity_number",
       "evidence",
     ],
     properties: {
       legal_entity_number: str("法人番号 (13 桁)"),
-      name: str("今の商号"),
+      name: str("今の商号。閉鎖した法人は閉鎖された時点の商号"),
       former_name: str("旧商号と照合した候補の、その旧商号"),
       prefecture: nstr(),
       city: nstr(),
       local_government_code: nstr("本店の市区町村の全国地方公共団体コード (6 桁)"),
+      status: {
+        type: "string",
+        enum: ["active", "closed"],
+        description:
+          "closed は登記記録が閉鎖された法人。閉鎖した法人は、商号が入力と同じときだけ候補に入り、先頭でも応答の status は matched にならない",
+      },
+      close_date: nstr("登記記録の閉鎖日 (YYYY-MM-DD)。現存する法人は null"),
+      successor_legal_entity_number: nstr(
+        "合併で解散した法人の承継先の法人番号。記録が無いときは null",
+      ),
       evidence: ref("Evidence"),
     },
   },
@@ -485,7 +498,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
+          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。legal_entity_status・close_date・successor_legal_entity_number は候補の 1 位の法人の状態 (active か closed)・閉鎖日・承継先。出典はヘッダの X-Attribution (URL エンコード、カンマ区切り)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {

@@ -31,6 +31,10 @@ export default {
         access: nameSearch,
       }),
     },
+    // 閉鎖した法人。商号の本体が同じ法人だけを引く
+    closed_names: {
+      byName: exact("core", { order: ["local_government_code", "legal_entity_number"] }),
+    },
     cities: { all: all({ order: ["local_government_code"] }) },
     public_bodies: { all: all({ order: ["legal_entity_number"] }) },
     autocomplete_dense_prefixes: { all: all({ order: ["prefix"] }) },
@@ -51,16 +55,20 @@ export default {
     : assets,
   ...(stored && { output: "./src/sdb.r2.generated.ts" }),
   manifest,
-  check: searchCheck(
-    process.env.SDB_INITIAL_BUILD === "1"
-      ? null
-      : httpPublished(
-          new URL(
-            "/_sdb/",
-            process.env.SDB_PUBLISHED_ORIGIN ?? "https://company-resolver.queria.io/",
-          ),
-          process.env.SDB_PUBLISHED_TOKEN ?? "",
-          { host: assets, path: "data", manifest, pin: { bundled: true } },
-        ),
-  ),
+  check: stored
+    ? // 使用中の索引と比較し、応答が変わった問い合わせが 1 割を超えたら切り替えない
+      searchCheck({ maxChanged: 0.1 })
+    : searchCheck({
+        reference:
+          process.env.SDB_INITIAL_BUILD === "1"
+            ? null
+            : httpPublished(
+                new URL(
+                  "/_sdb/",
+                  process.env.SDB_PUBLISHED_ORIGIN ?? "https://company-resolver.queria.io/",
+                ),
+                process.env.SDB_PUBLISHED_TOKEN ?? "",
+                { host: assets, path: "data", manifest, pin: { bundled: true } },
+              ),
+      }),
 } satisfies Config<{ name: string; address?: string | null }>;

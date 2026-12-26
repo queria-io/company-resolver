@@ -8,7 +8,7 @@
 GET /v1/forward?name=株式会社クエリア&address=東京都千代田区紀尾井町1-3&limit=5
 ```
 
-`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
+`name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・法人の状態 `status`（`active` / `closed`）・`close_date`・`successor_legal_entity_number`・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
 
 複数の企業をまとめて照合するときは、`POST /v1/forward/batch` の `queries` に配列を渡します。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。応答の `results` には、各入力に対する単件の正引きと同じ応答が入力順に並びます。IP ごとに 1 分 10 回まで（`BATCH_LIMITER`）。
 
@@ -38,7 +38,7 @@ GET /v1/autocomplete?name=クエリア&limit=10
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
 GET  /v1/jobs/{id}          # status（running / done / restart_required）・rows・processed_rows・expires_at
-GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
+GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
 ```
 
 結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置き、7 日で消す。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
@@ -88,26 +88,27 @@ dbt が正規化した forward.exact_names を入力にする。SDB が文字 bi
 - `bench` の 117 件で応答の一致を確認する。読取回数・バイト数・段数の合計と p95 が増えた場合は止める。さらに各ファイルの先頭 1 件は読取回数とバイト数の増加を 5% までとし、全検索で段数の増加と読取回数が 2 倍を超える変更を拒む。段数は同時に要求したファイルをまとめて返すテストで数える。
 - Worker は version.json の配置と各 Parquet の列をクライアントで照合する。意図的に列を変えた場合は、目録の差分と検索結果を確認する。
 
-Worker は同じ設定で完全一致と語辞書を並列に引き、必要なときだけ転置索引を読む。地域分割した語は地域指定時だけ使う。SDB は Parquet のファイルを `data/parquet/` に置く。分割数と地域分割した語の番号は `version.json` から読む。配布時は Worker とファイルを同時に更新する。分割数や検索の名前を変更したらテスト用ファイルも作り直す。町字番号を決めるハッシュは Python の town_of と合わせる。
+Worker は同じ設定で完全一致と語辞書を並列に引き、必要なときだけ転置索引を読む。地域分割した語は地域指定時だけ使う。SDB は Parquet のファイルを、静的アセットでは `data/<ビルドの番号>/parquet/` に、R2 では `builds/<ビルドの番号>/data/parquet/` に置く。下の表の置き場所は、その中の位置。分割数と地域分割した語の番号は `version.json` から読む。配布時は Worker とファイルを同時に更新する。分割数や検索の名前を変更したらテスト用ファイルも作り直す。町字番号を決めるハッシュは Python の town_of と合わせる。
 
 | 表 | 置き場所 | 中身 |
 |---|---|---|
-| `exact_names_byName` | `data/parquet/exact_names_byName/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・local_government_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号） |
-| `exact_names_byText_terms` | `data/parquet/exact_names_byText_terms/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF |
-| `exact_names_byText_rare` | `data/parquet/exact_names_byText_rare/{shard}.parquet` | 地域分割しない bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき） |
-| `exact_names_byText_hot` | `data/parquet/exact_names_byText_hot/{group}/{bucket}.parquet` | 語ごとのファイルが大きく、全国検索の上限も超えた bigram の法人。市区町村コードのハッシュで分割し、未設定は専用区画に置く |
-| `cities_all` | `data/parquet/cities_all.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
-| `autocomplete_dense_prefixes_all` | `data/parquet/autocomplete_dense_prefixes_all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
-| `autocomplete_top_candidates_byPrefix` | `data/parquet/autocomplete_top_candidates_byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |
-| `autocomplete_leaf_candidates_byLeaf` | `data/parquet/autocomplete_leaf_candidates_byLeaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。分割数は目録を参照 |
-| `companies_byNumber` | `data/parquet/companies_byNumber/{shard}.parquet` | 法人番号ごとの、今の状態・旧商号・旧所在地・適格請求書発行事業者の登録。分割数は目録を参照 |
-| `public_bodies_all` | `data/parquet/public_bodies_all.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
+| `exact_names.byName` | `parquet/exact_names/byName/{shard}.parquet` | 商号の本体ごとの法人（商号・法人格・local_government_code・町字の番号）。旧商号の本体の行も持つ（`former` が旧商号） |
+| `exact_names.byText.terms` | `parquet/exact_names/byText/terms/{shard}.parquet` | bigram ごとの出現する法人の数（df）・IDF |
+| `exact_names.byText.rare` | `parquet/exact_names/byText/rare/{shard}.parquet` | 地域分割しない bigram ごとの法人（商号・法人格・local_government_code・町字の番号・旧商号つき） |
+| `exact_names.byText.hot` | `parquet/exact_names/byText/hot/{group}/{bucket}.parquet` | 語ごとのファイルが大きく、全国検索の上限も超えた bigram の法人。市区町村コードのハッシュで分割し、未設定は専用区画に置く |
+| `closed_names.byName` | `parquet/closed_names/byName/{shard}.parquet` | 商号の本体ごとの閉鎖した法人（商号・法人格・local_government_code・町字の番号・閉鎖日・承継先）。完全一致で決まらないときだけ読む |
+| `cities.all` | `parquet/cities/all.parquet` | 市区町村の local_government_code・都道府県名・市区町村名。Worker は isolate の中で 1 回だけ読む |
+| `autocomplete_dense_prefixes.all` | `parquet/autocomplete_dense_prefixes/all.parquet` | 候補の検索で、前方一致する法人が 256 社を超える接頭辞。isolate の中で 1 回だけ読む |
+| `autocomplete_top_candidates.byPrefix` | `parquet/autocomplete_top_candidates/byPrefix/{shard}.parquet` | `autocomplete_dense_prefixes` の接頭辞ごとの、短い順の上位 20 社と提出者の資本金の大きい順の上位 20 社。分割数は目録を参照 |
+| `autocomplete_leaf_candidates.byLeaf` | `parquet/autocomplete_leaf_candidates/byLeaf/{shard}.parquet` | それ以外の接頭辞（leaf）ごとの、前方一致する文字列と法人。分割数は目録を参照 |
+| `companies.byNumber` | `parquet/companies/byNumber/{shard}.parquet` | 法人番号ごとの、今の状態・旧商号・旧所在地・適格請求書発行事業者の登録。分割数は目録を参照 |
+| `public_bodies.all` | `parquet/public_bodies/all.parquet` | 国の機関と地方公共団体（法人種別 101・201）。部局の名前を親の機関に照合するのに使う。isolate の中で 1 回だけ読む |
 
 補完では、よく使う短い接頭辞で全候補を読まずに済むよう、dbt が接頭辞一覧と順位付き候補、その他の候補を前計算する。Worker の [autocomplete.ts](src/autocomplete.ts) が一覧を読み、接頭辞に応じて上位候補か残りの候補を引く。sdb.config.ts に `all` と `exact` で対応する表と列を指定すると、候補表の分割数は圧縮後の推定容量とファイル枠で決まる。町字番号は `src/normalize.ts` の `townOf` と生成側の式を合わせる。地域の分割に使う Iceberg のハッシュとは独立している。
 
 完全一致で決まらない場合は文書頻度の低い順に最大8語を使い、住所があれば地域の候補も読む。商号が同じ法人は全国の候補に加える。一括照合では完全一致と辞書の読み取りを共有する。全国で探す上限を変えると地域分割する語も変わるため、索引を再生成して読取予算を再確認する。
 
-逆引きは法人番号のハッシュで分けた `companies_byNumber` のファイルを 1 つだけ読む。元の表は `reverse.companies` で、[scripts/company-source.ts](scripts/company-source.ts) が旧商号・旧所在地・インボイスの列を JSON の文字列にして SDB に渡し、[src/reverse.ts](src/reverse.ts) が応答の形に戻す。正引きと同じ版を使うので、ジョブも同じ索引から候補の 1 位の法人を引く。
+逆引きは法人番号のハッシュで分けた `companies.byNumber` のファイルを 1 つだけ読む。元の表は `reverse.companies` で、[scripts/company-source.ts](scripts/company-source.ts) が旧商号・旧所在地・インボイスの列を JSON の文字列にして SDB に渡し、[src/reverse.ts](src/reverse.ts) が応答の形に戻す。正引きと同じバージョンを使うので、ジョブも同じ索引から候補の 1 位の法人を引く。
 
 データセットの main が進んだら、Worker をビルドし直してデプロイする（下のデプロイ）。
 
@@ -115,9 +116,19 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 
 stg の Worker は、静的アセットの代わりに R2 のバケット `company-resolver-index-stg` の索引を読む（バインディング `INDEX`）。`INDEX` があれば R2 を、無ければ `ASSETS` を読む（[src/assets.ts](src/assets.ts)）。R2 用の生成コードは [src/sdb.r2.generated.ts](src/sdb.r2.generated.ts)。
 
-`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。検索検査では本番の索引と比較するので、本番の `SDB_PUBLISHED_TOKEN` も設定する。比較できる公開中の索引がないときは、上の `SDB_INITIAL_BUILD=1` を付ける。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときは、`pnpm index:stg` の後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。
+`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。`SDB_PUBLISHED_TOKEN` と `SDB_INITIAL_BUILD` は使わない。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときと、SDB を上げて索引の形式が変わったときは、`pnpm index:stg --update` を実行する。`--update` がないと、今の Worker が新しい索引を読めないので、R2 に置く前に止まる。その後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。先に Worker をデプロイすると、読める索引が R2 に無いので検索が失敗する。
 
-毎週月曜 5:00 JST に [.github/workflows/index-stg.yml](../.github/workflows/index-stg.yml) が `SDB_INITIAL_BUILD=1` を付けて実行する。データが更新されると検索の結果も変わるので、公開中の索引とは比較しない。代わりに、`bench` の 117 件がエラーなく検索できることと、決まった 1 社を会社名と法人番号の両方から引けることを確かめ、どちらかに失敗したら切り替えない。成功したら、新しい 3 つと使用中のものを残して、古いバージョンを R2 から消す。数えるのは、検索の設定と列が同じバージョンの中だけで、設定を変える前のものは残る。Actions の画面から手動でも実行できる。
+毎週月曜 5:00 JST に [.github/workflows/index-stg.yml](../.github/workflows/index-stg.yml) が実行する。決まった 1 社を会社名と法人番号の両方から引けることを確かめたあと、`bench` の 117 件を、使用中の索引と新しい索引の両方で検索して比較する。データが更新されると応答も変わるので、変わった問い合わせが 1 割までなら切り替える。次のどれかに当てはまるときは切り替えず、ジョブが失敗する。
+
+- 応答が変わった問い合わせが 1 割を超えた
+- 入力のデータのバージョンが同じなのに応答が変わった
+- 読取回数かバイト数の合計が 5% を超えて増えた
+- 応答が同じ問い合わせで、読み込みの段数が増えた
+- 決まった 1 社を引けなかった、または検索がエラーになった
+
+最後の場合を除いて、新しい索引を R2 に置いてあるので、手元で `SDB_HOST=r2 pnpm exec sdb versions compare <ID>` を実行すると、変わった応答を前後で見比べられる。問題がなければ `SDB_HOST=r2 pnpm exec sdb versions deploy <ID>` で切り替える。検索の設定や列を変えた直後は、使用中の索引を同じ設定で読めないので比較しない。
+
+成功したら、新しい 3 つと使用中のものを残して、古いバージョンを R2 から消す。数えるのは、検索の設定と列が同じバージョンの中だけで、設定を変える前のものは残る。Actions の画面から手動でも実行できる。
 
 手元で古いバージョンを消すときは `SDB_HOST=r2 pnpm exec sdb versions prune --keep 3` を実行する。前のバージョンに戻すときは `SDB_HOST=r2 pnpm exec sdb versions list` で ID を確かめ、`SDB_HOST=r2 pnpm exec sdb versions deploy <ID>` を実行する。
 
@@ -133,6 +144,7 @@ pnpm test        # vitest (Workers ランタイム)。索引は test/fixture/ (�
 pnpm typecheck
 pnpm check       # oxlint + oxfmt --check
 pnpm tsx bench/run.ts <queries.jsonl>   # 手元の public/data/ で正解率と読んだファイル・処理時間を計測
+pnpm tsx bench/ledger.ts <ledger.jsonl> <更新前の public/> <更新後の public/>   # 台帳の更新の前と後の索引で、照合の答えの変化を計測
 pnpm tsx bench/ablate.ts <queries.jsonl>...   # 照合の規則を 1 つずつ外して、精度の変わり方を計測 (規則は ../DESIGN.md)
 node bench/latency.mjs https://company-resolver.queria.io   # 手元から API の応答時間を計測
 ```

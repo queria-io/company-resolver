@@ -10,10 +10,10 @@ const TOYOTA = "1180301018771";
 type Input = { name: string; address?: string | null };
 
 export function searchCheck(
-  reference: SearchCheck<Input>["reference"],
+  compare: Pick<SearchCheck<Input>, "reference" | "maxChanged">,
 ): Check<Input, Client, Prepared> {
   return {
-    reference,
+    ...compare,
     inputs: [
       "latency-queries",
       "branches",

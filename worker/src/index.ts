@@ -121,7 +121,7 @@ const assets = async (env: Env, kind?: "single" | "batch") => {
   return {
     read,
     log,
-    version: manifest.version,
+    version: manifest.sourceVersion,
     finish: () =>
       active?.finish((s: Summary) =>
         sink?.writeDataPoint({
@@ -267,7 +267,7 @@ app.post("/v1/jobs", async (c) => {
   if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
-  const { version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
+  const { sourceVersion: version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
   const job = await createJob(c.env, body, {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",

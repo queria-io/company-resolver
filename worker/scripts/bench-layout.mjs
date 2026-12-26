@@ -3,33 +3,23 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { searchCheck } from "./check-search.ts";
-import { loadIndex, layoutOf, database } from "../src/assets.ts";
+import { loadIndex, database } from "../src/assets.ts";
 import { forwardMany, forward, loadCities } from "../src/forward.ts";
 import { createProbe } from "../src/layout-probe.ts";
 
-const [root, auxDir, plan, mode = "single"] = process.argv.slice(2);
+const [root, plan, mode = "single"] = process.argv.slice(2);
 if (!plan || !["single", "batch", "duplicate"].includes(mode))
-  throw Error("Expected dataDir auxDir plan.json|- [single|batch|duplicate]");
+  throw Error("Expected dataDir plan.json|- [single|batch|duplicate]");
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
-const manifest = json(join(root, "version.json"));
-const layout = layoutOf(manifest);
-const aux = ["cities_all", "public_bodies_all"];
-for (const name of aux) {
-  layout.tables[name] ??= { kind: "plain", path: "data/parquet/" + name };
-}
-const data = Buffer.from(JSON.stringify(manifest));
 const files = async (path) => {
-  const part = path.slice(5);
-  const table = aux.find((k) => part === `parquet/${k}.parquet`);
-  const file = table ? join(auxDir, table + ".parquet") : join(root, part);
   try {
-    return new Uint8Array(part === "version.json" ? data : await readFile(file)).buffer;
+    return new Uint8Array(await readFile(join(root, path.slice("data/".length)))).buffer;
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
   }
 };
-const inputs = searchCheck(null).inputs.flatMap((file) =>
+const inputs = searchCheck({ reference: null }).inputs.flatMap((file) =>
   readFileSync(file, "utf8")
     .trim()
     .split("\n")

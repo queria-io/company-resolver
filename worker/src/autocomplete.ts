@@ -4,7 +4,7 @@
 // 前方一致する法人が limit に足りなければ、正引きの近い商号の候補 (誤字・途中の一致・旧商号) で埋める
 // (候補を出すことを、出した候補の正しさより優先する)
 import { type Client } from "./assets";
-import { type City, forward } from "./forward";
+import { type City, forward, type Rule } from "./forward";
 import { kanaKey } from "./normalize";
 import { perVersion } from "./per-version";
 
@@ -116,7 +116,13 @@ export const autocomplete = async (
   });
   if (prefixed.length >= limit) return prefixed;
   const seen = new Set(prefixed.map((s) => s.legal_entity_number));
-  const { results } = await forward(read, cities, { name, limit });
+  const { results } = await forward(
+    read,
+    cities,
+    { name, limit },
+    // 候補の検索は現存する法人だけを返す
+    new Set<Rule>(["closed_company"]),
+  );
   const filled = results
     .filter((c) => !seen.has(c.legal_entity_number))
     .map((c): Suggestion => ({

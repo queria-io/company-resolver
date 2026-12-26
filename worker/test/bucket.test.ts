@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import files from "virtual:index-fixture";
 
+import { BUILD } from "./local";
 import { bucketFiles, type AssetLog } from "../src/assets";
 import { search } from "../src/sdb.r2.generated";
 
@@ -15,10 +16,10 @@ const deploy = async (revision: string) => {
   const root = `builds/${revision}/`;
   await env.TEST_INDEX.put(root + "data/version.json", JSON.stringify({ ...manifest, revision }));
   for (const [path, data] of Object.entries(files))
-    if (path.startsWith("assets/data/parquet/"))
-      await env.TEST_INDEX.put(root + path.slice("assets/".length), data);
-  const selected = { version: manifest.version, revision, preload: {}, percent: 100 };
-  await env.TEST_INDEX.put(pointer, JSON.stringify({ versions: [selected] }));
+    if (path.startsWith(BUILD))
+      await env.TEST_INDEX.put(root + "data/" + path.slice(BUILD.length), data);
+  const selected = { sourceVersion: manifest.sourceVersion, revision, preload: {}, percent: 100 };
+  await env.TEST_INDEX.put(pointer, JSON.stringify({ format: 1, versions: [selected] }));
 };
 const [first, second] = ["1".repeat(64), "2".repeat(64)];
 
@@ -69,7 +70,7 @@ describe("R2 に置いた索引", () => {
 
     // 2 回目は、バージョンも市区町村の一覧も読み直さない
     const again = await read();
-    expect(again.paths.some((path) => /current|version\.json|cities_all/.test(path))).toBe(false);
+    expect(again.paths.some((path) => /current|version\.json|cities/.test(path))).toBe(false);
 
     await deploy(second);
     expect((await read()).paths.every((path) => path.startsWith(`builds/${first}/`))).toBe(true);
@@ -77,7 +78,7 @@ describe("R2 に置いた索引", () => {
     const switched = await read();
     expect(switched.number).toBe("1000000000001");
     expect(switched.paths[0]).toBe(pointer);
-    expect(switched.paths).toContain(`builds/${second}/data/parquet/cities_all.parquet`);
+    expect(switched.paths).toContain(`builds/${second}/data/parquet/cities/all.parquet`);
   });
 
   it("前のバージョンを覚えている isolate は、始まったばかりのジョブをやり直さない", async () => {
@@ -92,7 +93,7 @@ describe("R2 に置いた索引", () => {
       nameColumn: "name",
       addressColumn: undefined,
       limit: async () => true,
-      version: manifest.version,
+      version: manifest.sourceVersion,
       revision: second,
     });
     if ("error" in job) throw new Error(job.error);

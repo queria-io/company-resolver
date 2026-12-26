@@ -1,15 +1,8 @@
 import { search as bundled } from "./sdb.generated.ts";
 import { search as stored } from "./sdb.r2.generated.ts";
 import { loadManifest, type Manifest } from "static-db-builder/client";
-import {
-  createTableClient,
-  type Layout,
-  type open,
-} from "static-db-builder/engine/parquet/internals";
+import { createTableClient, type open } from "static-db-builder/engine/parquet/internals";
 import { setVersion } from "./per-version";
-
-/** Parquet の表の分け方。目録のうち、SDB の Parquet エンジンが書いた部分 */
-export const layoutOf = (manifest: Manifest) => manifest.engines.parquet.metadata as Layout;
 
 /** パスのファイルの中身。無ければ null。range は、R2 のファイルの一部を読む */
 export type Files = {
@@ -75,7 +68,6 @@ export async function database(
   reader?: typeof open,
 ) {
   manifest ??= await loadIndex(files);
-  const layout = layoutOf(manifest);
   const { indexes } = bundled;
   const { destination } = files.range ? stored : bundled;
   const client = await createTableClient(
@@ -89,8 +81,8 @@ export async function database(
         log.bytes += n;
         if (
           log.measured &&
-          ["exact_names_byName", "exact_names_byText_terms", "exact_names_byText_rare"].some(
-            (name) => path.startsWith(layout.tables[name].path + "/"),
+          ["exact_names/byName", "exact_names/byText/terms", "exact_names/byText/rare"].some(
+            (folder) => path.includes(`/${folder}/`),
           )
         ) {
           log.measured.reads++;
