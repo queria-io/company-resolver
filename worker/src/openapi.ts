@@ -65,6 +65,7 @@ const schemas = {
               "origin_not_allowed",
               "pro_required",
               "not_found",
+              "method_not_allowed",
               "job_running",
               "job_restart_required",
               "payload_too_large",

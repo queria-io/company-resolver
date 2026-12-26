@@ -4,7 +4,7 @@ import { publishedFile } from "./published";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import { type ApiBindings, apiApp, fail, rows, tierOf } from "./api/app";
+import { type ApiBindings, apiApp, fail, reject, rows, tierOf } from "./api/app";
 import { ApiError, errorResponse } from "./api/errors";
 import { rejectUnknown } from "./api/parameters";
 import plan from "./layout-plan.json";
@@ -357,6 +357,20 @@ app.get("/v1/securities/:code{.+}", async (c) => {
   const attribution = country === "US" ? [SEC_ATTRIBUTION] : [EDINET_ATTRIBUTION];
   return c.json({ code, country, companies, source: sourceOf(lookup.version, attribution) });
 });
+
+// 経路はあるが、メソッドが違う
+for (const [path, allow] of [
+  ["/v1/forward", "GET"],
+  ["/v1/forward/batch", "GET, POST"],
+  ["/v1/autocomplete", "GET"],
+  ["/v1/reverse", "GET"],
+  ["/v1/securities/:code{.+}", "GET"],
+  ["/v1/jobs", "POST"],
+  ["/v1/jobs/:id", "GET"],
+  ["/v1/jobs/:id/result", "GET"],
+] as const) {
+  app.all(path, () => reject("method_not_allowed", `Use ${allow}`, { Allow: allow }));
+}
 
 // 仕様書。/ は仕様書を見せる
 app.get("/openapi.json", (c) => c.json(openapi, 200, { "Cache-Control": "public, max-age=3600" }));

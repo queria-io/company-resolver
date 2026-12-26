@@ -86,6 +86,24 @@ describe("API の共通の決めごと", () => {
     expect(await missing.json()).toMatchObject({ error: { code: "not_found" } });
   });
 
+  it.each([
+    ["POST", "/v1/forward", "GET"],
+    ["DELETE", "/v1/forward/batch", "GET, POST"],
+    ["POST", "/v1/autocomplete", "GET"],
+    ["POST", "/v1/reverse", "GET"],
+    ["POST", "/v1/securities/7203", "GET"],
+    ["GET", "/v1/jobs", "POST"],
+    ["DELETE", "/v1/jobs/example", "GET"],
+    ["POST", "/v1/jobs/example/result", "GET"],
+  ])("メソッドが違えば 405 と Allow を返す (%s %s)", async (method, path, allow) => {
+    const res = await app.request(path, { method }, env);
+    expect(res.status).toBe(405);
+    expect(res.headers.get("Allow")).toBe(allow);
+    expect(await res.json()).toEqual({
+      error: { code: "method_not_allowed", message: `Use ${allow}` },
+    });
+  });
+
   it("仕様書のパスは app の経路とそろっている", async () => {
     const res = await app.request("/openapi.json", {}, env);
     expect(res.status).toBe(200);
