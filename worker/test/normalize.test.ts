@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { coreName, legalForm, levenshtein, nfkc, townOf } from "../src/normalize";
+import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "../src/normalize";
 
 describe("normalize", () => {
   it("法人格を分けて商号の本体を取る", () => {
@@ -29,6 +29,17 @@ describe("normalize", () => {
     expect(levenshtein("クエリア", "クエリ")).toBe(1);
     expect(levenshtein("あいう", "あえう")).toBe(1);
     expect(levenshtein("", "abc")).toBe(3);
+  });
+
+  it("住所は空白と先頭の郵便番号を除く", () => {
+    for (const address of [
+      "〒100-0014 東京都 千代田区 永田町1-7-1",
+      "〒１００－００１４　東京都千代田区永田町１－７－１",
+      "1000014東京都千代田区永田町1-7-1",
+    ]) {
+      expect(normalizeAddress(address)).toBe("東京都千代田区永田町1-7-1");
+    }
+    expect(normalizeAddress("紀尾井町1-3")).toBe("紀尾井町1-3");
   });
 
   it("町字は数字か漢数字の丁目の前まで、大字・字を除き、仮名を大きい片仮名に揃える", () => {

@@ -62,6 +62,22 @@ describe("/v1/forward", () => {
     expect(answer.results[0].legal_entity_number).toBe("1000000000003");
   });
 
+  it("住所の市と区の間に空白があっても、別の市の同じ名前の区と取り違えない", async () => {
+    // 東京都中央区の法人。「札幌市 中央区」を東京都中央区と読むと matched になる
+    const other = await forward({ name: "株式会社キャリアバンク", address: "札幌市 中央区" });
+    expect(other.status).toBe("candidates");
+    expect(other.results[0].evidence.city).toBe("mismatch");
+    const answer = await forward({ name: "クエリア", address: "北海道 札幌市 中央区" });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000005");
+  });
+
+  it("住所の先頭に郵便番号があっても、都道府県で市を区別する", async () => {
+    const answer = await forward({ name: "株式会社クエリア", address: "〒183-8703 東京都府中市" });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000002");
+  });
+
   it("小書きの仮名と法人格の略記は正規化して一致させる", async () => {
     const answer = await forward({ name: "(株)キャリアバンク", address: "東京都中央区" });
     expect(answer.status).toBe("matched");

@@ -4,7 +4,7 @@ import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
-import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
+import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "./normalize";
 
 export type City = Rows["cities"];
 type PublicBody = Rows["public_bodies"];
@@ -304,7 +304,7 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
   const lf = legalForm(name);
-  const address = input.address ? nfkc(input.address) : "";
+  const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
   const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_and_county) : -1;
