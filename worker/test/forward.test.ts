@@ -2,7 +2,7 @@ import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
 import { assetFiles, database } from "../src/assets";
-import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
+import { citiesIn, forward as forwardOf, loadCities, type Rule } from "../src/forward";
 import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
@@ -17,6 +17,20 @@ const forward = async (query: Record<string, string>): Promise<Answer> => {
   const { source: _source, ...answer } = await singleResponse(query);
   return answer;
 };
+
+describe("citiesIn", () => {
+  it("市区町村で始まる住所の先頭の「県」を、都道府県名と読まない", () => {
+    const cities = [
+      { local_government_code: "092029", prefecture: "栃木県", city_and_county: "足利市" },
+      { local_government_code: "131016", prefecture: "東京都", city_and_county: "千代田区" },
+      { local_government_code: "453412", prefecture: "宮崎県", city_and_county: "北諸県郡三股町" },
+    ];
+    expect(citiesIn("北諸県郡三股町", cities)).toEqual([cities[2]]);
+    expect(citiesIn("足利市県町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("栃木県足利市県町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("東京都足利市県町", cities)).toEqual([]);
+  });
+});
 
 describe("/v1/forward", () => {
   it("商号と住所の市区町村で 1 件に決まれば matched", async () => {

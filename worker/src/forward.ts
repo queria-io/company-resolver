@@ -99,19 +99,17 @@ export type Answer = {
   results: Candidate[];
 };
 
-const PREFECTURE_PREFIX = /^(東京都|北海道|京都府|大阪府|.{2,3}県)/;
-
 /**
  * 住所に含まれる市区町村のうち名前が最も長いもの (「札幌市中央区」を「中央区」より優先)。
  * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る
  */
 export const citiesIn = (address: string, cities: readonly City[]): City[] => {
-  const hasPrefecture = PREFECTURE_PREFIX.test(address);
+  const prefecture = cities.find((c) => address.startsWith(c.prefecture))?.prefecture;
   const hits = cities.filter(
     (c) =>
       c.city_and_county !== "" &&
       address.includes(c.city_and_county) &&
-      (!hasPrefecture || address.startsWith(c.prefecture)),
+      (prefecture === undefined || c.prefecture === prefecture),
   );
   const longest = Math.max(0, ...hits.map((c) => c.city_and_county.length));
   return hits.filter((c) => c.city_and_county.length === longest);
