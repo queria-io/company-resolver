@@ -4,7 +4,7 @@ import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
-import { coreName, legalForm, levenshtein, nfkc, townOf } from "./normalize";
+import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "./normalize";
 
 export type City = Rows["cities"];
 type PublicBody = Rows["public_bodies"];
@@ -99,19 +99,17 @@ export type Answer = {
   results: Candidate[];
 };
 
-const PREFECTURE_PREFIX = /^(東京都|北海道|京都府|大阪府|.{2,3}県)/;
-
 /**
  * 住所に含まれる市区町村のうち名前が最も長いもの (「札幌市中央区」を「中央区」より優先)。
  * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る
  */
 export const citiesIn = (address: string, cities: readonly City[]): City[] => {
-  const hasPrefecture = PREFECTURE_PREFIX.test(address);
+  const prefecture = cities.find((c) => address.startsWith(c.prefecture))?.prefecture;
   const hits = cities.filter(
     (c) =>
       c.city_and_county !== "" &&
       address.includes(c.city_and_county) &&
-      (!hasPrefecture || address.startsWith(c.prefecture)),
+      (prefecture === undefined || c.prefecture === prefecture),
   );
   const longest = Math.max(0, ...hits.map((c) => c.city_and_county.length));
   return hits.filter((c) => c.city_and_county.length === longest);
@@ -304,7 +302,7 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
   const lf = legalForm(name);
-  const address = input.address ? nfkc(input.address) : "";
+  const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
   const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_and_county) : -1;
