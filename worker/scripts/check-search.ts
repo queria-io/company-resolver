@@ -13,24 +13,26 @@ export function searchCheck(
   compare: Pick<SearchCheck<Input>, "reference" | "maxChanged">,
 ): Check<Input, Client, Prepared> {
   return {
-    ...compare,
-    inputs: [
-      "latency-queries",
-      "branches",
-      "departments",
-      "subsidiaries",
-      "subsidiary-branches",
-    ].map((group) => new URL("../bench/" + group + ".jsonl", import.meta.url)),
-    async prepare(db) {
-      // 市区町村と公的機関のキャッシュを版ごとに分ける。
-      const api: API = await import(
-        new URL(`../src/forward.ts?check=${crypto.randomUUID()}`, import.meta.url).href
-      );
-      await api.loadPublicBodies(db);
-      return { api, cities: await api.loadCities(db) };
-    },
-    answer(db, q, { api, cities }) {
-      return api.forward(db, cities, { name: q.name, address: q.address ?? undefined });
+    compare: {
+      ...compare,
+      inputs: [
+        "latency-queries",
+        "branches",
+        "departments",
+        "subsidiaries",
+        "subsidiary-branches",
+      ].map((group) => new URL("../bench/" + group + ".jsonl", import.meta.url)),
+      async prepare(db) {
+        // 市区町村と公的機関のキャッシュを版ごとに分ける。
+        const api: API = await import(
+          new URL(`../src/forward.ts?check=${crypto.randomUUID()}`, import.meta.url).href
+        );
+        await api.loadPublicBodies(db);
+        return { api, cities: await api.loadCities(db) };
+      },
+      answer(db, q, { api, cities }) {
+        return api.forward(db, cities, { name: q.name, address: q.address ?? undefined });
+      },
     },
     // 比較する索引がないときも、中身のない索引を公開しない
     async expect(db) {

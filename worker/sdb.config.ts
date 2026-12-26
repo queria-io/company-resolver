@@ -17,9 +17,9 @@ export default {
   source: withCompanies(
     fdl("https://data.queria.io/datasets/queria/company_resolver/", {
       version: process.env.SDB_FDL_VERSION,
+      schema: "forward",
     }),
   ),
-  schema: "forward",
   indexes: {
     // 商号の本体から法人を引く。同じ商号の並びは市区町村、法人番号の順
     exact_names: {
@@ -28,6 +28,8 @@ export default {
         document: "legal_entity_number",
         filterBy: "local_government_code",
         order: ["local_government_code", "legal_entity_number"],
+        // core は正規化済み。問い合わせも同じ規則 (coreName) で正規化してから引く
+        normalize: [],
         access: nameSearch,
       }),
     },
@@ -61,7 +63,7 @@ export default {
     : searchCheck({
         reference:
           process.env.SDB_INITIAL_BUILD === "1"
-            ? null
+            ? false
             : httpPublished(
                 new URL(
                   "/_sdb/",
