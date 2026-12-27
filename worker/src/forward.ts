@@ -328,6 +328,11 @@ const townOk = (q: Query, p: Row): boolean =>
 const townMismatch = (q: Query, p: Row): boolean =>
   q.on("town_match") && q.town !== null && p.town != null && p.town !== q.town && q.cityOk(p);
 
+/** 本店所在地の都道府県が同じか (市区町村コードの先頭 2 桁が都道府県) */
+const samePrefecture = (a: Row, b: Row): boolean =>
+  a.local_government_code !== null &&
+  a.local_government_code.slice(0, 2) === b.local_government_code?.slice(0, 2);
+
 /** city_match: 住所の市区町村が分かるときは、市区町村まで一致して初めて一致とみなす */
 const cityMatches = (q: Query, p: Row): boolean =>
   !q.on("city_match") || q.cityCodes.size === 0 || q.cityOk(p);
@@ -351,7 +356,7 @@ const answerByExact = (
   // exact_first: 商号が同じ法人で 1 件に決まれば、bigram の索引を引かずに答える
   const same = new Set(sameOf(q, exact));
   if (!q.on("exact_first") || same.size !== 1) return null;
-  // town_match: 町字が違えば、近い商号に町字の合う法人が無いかを確かめるため、bigram の索引も引く
+  // town_match: 町字が違えば、別の法人の可能性を確かめるため、bigram の索引も引く
   if ([...same].some((p) => townMismatch(q, p))) return null;
   // 一致とみなした法人を先頭に、商号が同じで法人格や市区町村が違う法人も後ろの候補に並べる
   const ranked = exact
@@ -395,7 +400,7 @@ const placeOk = (q: Query, cityOf: ReadonlyMap<string, City>, b: PublicBody): bo
  * 入力の全体に近い商号の法人があれば null (その法人を優先する)。
  * 入力が、法人の種類を前に付けた別の法人の商号の末尾 (横浜市立大学 → 公立大学法人横浜市立大学) か、誤字のときに
  * あたる。後ろに続く商号 (横浜市水道局職員厚生会) は部局の中の別の組織なので見ない。持ち主そのもの
- * (茨城県庁 → 茨城県) は 1 文字違いでも見ない
+ * (茨城県庁 → 茨城県) は 1 文字違いでも見ない。持ち主の名前で始まる別の法人の誤字と読める入力も null
  */
 const ownerAnswer = (
   q: Query,
@@ -445,6 +450,16 @@ const ownerAnswer = (
   if (bodies.length === 0) return null;
   const others = othersOf(bodies);
   if (others === null) return null;
+  // 機関の名前で始まる別の法人が、機関の後ろの文字数の半分より少ない編集で入力に届くなら、入力はその法人の誤字と読める
+  // (津別町農業協組同合 → 津別町農業協同組合)。法人の持ち主より厳しくするのは、部局の名前どうしは
+  // 「局」「事務所」などの文字が重なりやすく、別の組織にも後ろの文字数より少ない編集で届くため。
+  // 入力の全体で始まる法人 (茨城県土浦土木事務所職員会) は部局の中の別の組織なので見ない
+  const chars = Array.from(q.core);
+  const head = chars.slice(0, owner.parent.length).join("");
+  const rest = chars.length - owner.parent.length;
+  const near = (r: Ranked) =>
+    r.p.core.startsWith(head) && !r.p.core.startsWith(q.core) && r.ed * 2 < rest;
+  if (others.some(near)) return null;
   const inPlace = bodies.filter((b) => placeOk(q, cityOf, b));
   const picked = inPlace.length > 0 ? inPlace : bodies;
   const parents: Ranked[] = bodies
@@ -578,11 +593,13 @@ const answerByFuzzy = (
   const byOwner =
     owner === null || closed.length > 0 ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
   if (byOwner) return byOwner;
-  // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があれば、商号が同じでも 1 件に決めない
+  // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があるか、同じ都道府県のほかの市区町村に
+  // 商号が同じ法人があれば (入力はその法人の支店の住所と読める)、商号が同じでも 1 件に決めない
   const townRival =
     top !== undefined &&
     townMismatch(q, top.p) &&
-    ranked.some((r) => r !== top && r.ed <= 1 && townOk(q, r.p));
+    (ranked.some((r) => r !== top && r.ed <= 1 && townOk(q, r.p)) ||
+      exact.some((p) => q.legalOk(p) && !q.cityOk(p) && samePrefecture(p, top.p)));
   const isExact =
     top !== undefined &&
     top.ed === 0 &&
