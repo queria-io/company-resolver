@@ -48,7 +48,7 @@ const rateLimits = (batchNamespace: string, jobNamespace: string) => ({
 
 // 証券コードの表 (Parquet) は data.queria.io のデータセット queria/company_resolver を、data-gateway への
 // サービスバインディングで読む。entrypoint の Internal は Queria の API の Worker 用の入口で、トークンなしで公開データを読める。
-// refs/heads/main が指すバージョンを読む (src/source.ts)
+// 最新のバージョンを読む (src/source.ts)
 const GATEWAY = bindings.worker({ worker: "queria-data-gateway", exportName: "Internal" });
 
 // セルフホストと手元の開発は本番と同じ上限で、ジョブの R2 とキューの名前も同じ

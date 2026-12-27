@@ -6,18 +6,18 @@ import { loadIndex, type StoreAt } from "../src/source";
 
 const ID = "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c";
 
-/** prefix の下に、1 つのバージョンを main が指す FDL のデータセットを置いた R2 */
-const dataset = (prefix: string, table: object): StoreAt => {
+/** prefix の下に、1 つのバージョンを公開した FDL のデータセットを置いた R2 */
+const dataset = (prefix: string, ...tableFiles: object[]): StoreAt => {
+  const path = `commits/${ID}.json`;
   const files: Record<string, string> = {
-    [`${prefix}fdl.json`]: JSON.stringify({ fdl: "0.1", data_dir: "tables/" }),
-    [`${prefix}refs/heads/main`]: `${ID}\n`,
-    [`${prefix}versions/${ID}/version.json`]: JSON.stringify({
-      fdl: "0.1",
-      id: ID,
-      tables: { bytes: 0, sha256: "" },
+    [`${prefix}datapackage.json`]: JSON.stringify({
+      resources: [{ path, "fdl:version": "1.0.0", "fdl:commit": ID }],
     }),
-    [`${prefix}versions/${ID}/tables.json`]: JSON.stringify({
-      tables: { "reverse.securities": table },
+    [prefix + path]: JSON.stringify({
+      $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
+      "fdl:commit": ID,
+      created: "2026-12-25T00:00:00Z",
+      resources: [{ name: "reverse.securities", "fdl:files": tableFiles }],
     }),
   };
   const bucket = {
@@ -26,26 +26,20 @@ const dataset = (prefix: string, table: object): StoreAt => {
   return (p) => r2Store(bucket, p);
 };
 
+const FILE = { path: "tables/reverse/securities/a.parquet", rows: 1, bytes: 10 };
+
 describe("loadIndex", () => {
-  it("main が指すバージョンの tables.json からファイルを引く", async () => {
-    const files = [{ path: "reverse/securities/a.parquet", rows: 1, bytes: 10, footer_bytes: 2 }];
-    expect(await loadIndex(dataset("r/", { files }), "r/", () => {})).toMatchObject({
+  it("最新のバージョンの目録からファイルを引く", async () => {
+    expect(await loadIndex(dataset("r/", FILE), "r/", () => {})).toMatchObject({
       version: ID,
-      tables: {
-        "reverse.securities": [
-          { key: "tables/reverse/securities/a.parquet", rows: 1, bytes: 10, footerBytes: 2 },
-        ],
-      },
+      tables: { "reverse.securities": [{ key: FILE.path, rows: 1, bytes: 10 }] },
     });
   });
 
   it("削除ファイルも引く (読むときに削除した行を除く)", async () => {
-    const deletes = { path: "d.parquet", rows: 1, bytes: 1 };
-    const files = [{ path: "a.parquet", rows: 1, bytes: 10, deletes }];
-    expect(await loadIndex(dataset("s/", { files }), "s/", () => {})).toMatchObject({
-      tables: {
-        "reverse.securities": [{ key: "tables/a.parquet", deletes: { key: "tables/d.parquet" } }],
-      },
+    const deletes = { path: "tables/d.parquet", rows: 1, bytes: 1 };
+    expect(await loadIndex(dataset("s/", { ...FILE, deletes }), "s/", () => {})).toMatchObject({
+      tables: { "reverse.securities": [{ key: FILE.path, deletes: { key: deletes.path } }] },
     });
   });
 });
