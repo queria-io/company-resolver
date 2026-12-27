@@ -18,7 +18,7 @@ const queries: LedgerQuery[] = readQueries(path).map((q) => ({ change: "", befor
 const answers = async (root: string, qs: readonly LedgerQuery[]): Promise<Answer[]> => {
   const files = localFiles(root);
   // 目録を渡す (渡さないと、先に開いた索引の目録が 2 つ目の索引にも使われる)
-  const manifest = await loadManifest(search.destination, files);
+  const manifest = await loadManifest(search, { files });
   const read = await database(files, { reads: 0, bytes: 0 }, manifest);
   const cities = await loadCities(read);
   const out: Answer[] = [];

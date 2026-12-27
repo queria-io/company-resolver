@@ -56,7 +56,7 @@ export async function loadIndex(files: Files, { latest = false } = {}): Promise<
   if (cached && !(files.range && (latest || Date.now() - cached.at > MAX_AGE)))
     return cached.manifest;
   const at = Date.now();
-  const manifest = await loadManifest((files.range ? stored : bundled).destination, files);
+  const manifest = await loadManifest(files.range ? stored : bundled, { files });
   // 静的アセットの目録は、表を開けたあとに覚える (database)
   if (files.range) cached = { manifest, at };
   return manifest;

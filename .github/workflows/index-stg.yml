@@ -40,7 +40,6 @@ jobs:
       - name: Build and deploy the index
         run: pnpm index:stg
         env:
-          SDB_INITIAL_BUILD: "1" # データの更新で結果が変わるので、公開中の索引とは比較しない
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

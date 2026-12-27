@@ -6,13 +6,13 @@ import { fdl } from "static-db-builder/source/fdl";
 const { default: settings } = await import("../sdb.config.ts");
 const { withCompanies } = await import("./company-source.ts");
 
-/** 手元の DuckLake のカタログの、schema の表 */
+/** 手元の DuckLake のカタログの、スキーマ forward の表 */
 const local = (catalog, version) => ({
-  async snapshot({ db, schema, table, requested }) {
+  async snapshot({ db, table, requested }) {
     await db.run(`ATTACH '${catalog.replaceAll("'", "''")}' AS c (READ_ONLY)`);
     const tables = {};
     for (const name of new Set([table, ...requested])) {
-      const relation = `c."${schema}"."${name}"`;
+      const relation = `c.forward."${name}"`;
       tables[name] = { relation, schema: await describeSource(db, relation) };
     }
     return { version, primary: table, tables };
@@ -29,7 +29,9 @@ if (arg === "--catalog") {
   config.host = { ...config.host, directory: join(outDir, "data") };
   config.check = false;
 } else if (arg) {
-  config.source = withCompanies(fdl(arg, { version: process.env.SDB_FDL_VERSION }));
+  config.source = withCompanies(
+    fdl(arg, { version: process.env.SDB_FDL_VERSION, schema: "forward" }),
+  );
 }
 
 const { count, bytes } = await buildProject(config);

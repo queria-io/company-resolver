@@ -60,8 +60,12 @@ spatial_coverage: [JP, US]
 update_frequency: daily
 schemas:
   - name: forward
-    title: 正引き
+    title:
+      ja: 正引き
+      en: Forward lookup
   - name: reverse
-    title: 逆引き
+    title:
+      ja: 逆引き
+      en: Reverse lookup
 
 synonyms: [名寄せ, 法人名寄せ, Company Resolver]

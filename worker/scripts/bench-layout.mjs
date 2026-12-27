@@ -19,7 +19,7 @@ const files = async (path) => {
     throw e;
   }
 };
-const inputs = searchCheck(null).inputs.flatMap((file) =>
+const inputs = searchCheck({ reference: false }).compare.inputs.flatMap((file) =>
   readFileSync(file, "utf8")
     .trim()
     .split("\n")

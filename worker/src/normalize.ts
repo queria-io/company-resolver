@@ -17,6 +17,13 @@ const LARGE_KANA = "アイウエオツヤユヨワカケあいうえおつやゆ
 
 export const nfkc = (s: string): string => s.normalize("NFKC");
 
+/** 〒 と郵便番号 (NFKC と空白の除去を済ませた住所の先頭) */
+const POSTAL_CODE = /^〒?\d{3}[-‐−–]?\d{4}/;
+
+/** 住所の正規化: NFKC で揃え、空白と先頭の郵便番号を除く (「〒100-0014 東京都 千代田区」は「東京都千代田区」) */
+export const normalizeAddress = (address: string): string =>
+  nfkc(address).replace(/\s/g, "").replace(POSTAL_CODE, "");
+
 /** 商号に含まれる法人格。無ければ null (NFKC 済みの文字列を受け取る) */
 export const legalForm = (name: string): string | null =>
   LEGAL_FORMS.find(([full, short]) => name.includes(full) || name.includes(short))?.[0] ?? null;

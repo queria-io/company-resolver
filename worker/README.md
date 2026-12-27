@@ -55,7 +55,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 キューと結果は実行ごとに分ける。旧世代の遅延・再配信や DLQ からの処理は新しい結果に含めない。版の変更が続く場合の無限ループを防ぐため、自動再実行は最大 3 回。さらに変更があると restart_required で停止し、結果取得は 409 (job_restart_required) になる。この場合だけ、版が安定してから元の CSV 全体と同じオプションで新しいジョブを作成する。
 
-エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。メッセージは英語。
+エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`method_not_allowed`（405）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。メッセージは英語。
 
 仕様書は `/openapi.json`、人が読む形は `/docs`（`/` は `/docs` へ転送する）。中身は `src/openapi.ts` に書き、`test/api.test.ts` が経路と仕様書のパスがそろっていることを確認する。
 
@@ -116,15 +116,25 @@ Worker は同じ設定で完全一致と語辞書を並列に引き、必要な�
 
 stg の Worker は、静的アセットの代わりに R2 のバケット `company-resolver-index-stg` の索引を読む（バインディング `INDEX`）。`INDEX` があれば R2 を、無ければ `ASSETS` を読む（[src/assets.ts](src/assets.ts)）。R2 用の生成コードは [src/sdb.r2.generated.ts](src/sdb.r2.generated.ts)。
 
-`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。検索検査では本番の索引と比較するので、本番の `SDB_PUBLISHED_TOKEN` も設定する。比較できる公開中の索引がないときは、上の `SDB_INITIAL_BUILD=1` を付ける。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときと、SDB を上げて索引の形式が変わったときは、`pnpm index:stg --update` を実行する。`--update` がないと、今の Worker が新しい索引を読めないので、R2 に置く前に止まる。その後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。先に Worker をデプロイすると、読める索引が R2 に無いので検索が失敗する。
+`pnpm index:stg` が索引を作り、R2 に置いて検査し、使用中のバージョンを切り替える。`CLOUDFLARE_ACCOUNT_ID`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY` を環境変数に設定する。`SDB_PUBLISHED_TOKEN` と `SDB_INITIAL_BUILD` は使わない。Worker は使用中のバージョンを 1 分ごとに確かめるので、データの更新では Worker をデプロイし直さない。検索の設定や列を変えたときと、SDB を上げて索引の形式が変わったときは、`pnpm index:stg --update` を実行する。`--update` がないと、今の Worker が新しい索引を読めないので、R2 に置く前に止まる。その後に、書き換わった `src/sdb.r2.generated.ts` をコミットして Worker をデプロイする。先に Worker をデプロイすると、読める索引が R2 に無いので検索が失敗する。
 
-毎週月曜 5:00 JST に [.github/workflows/index-stg.yml](../.github/workflows/index-stg.yml) が `SDB_INITIAL_BUILD=1` を付けて実行する。データが更新されると検索の結果も変わるので、公開中の索引とは比較しない。代わりに、`bench` の 117 件がエラーなく検索できることと、決まった 1 社を会社名と法人番号の両方から引けることを確かめ、どちらかに失敗したら切り替えない。成功したら、新しい 3 つと使用中のものを残して、古いバージョンを R2 から消す。数えるのは、検索の設定と列が同じバージョンの中だけで、設定を変える前のものは残る。Actions の画面から手動でも実行できる。
+毎週月曜 5:00 JST に [.github/workflows/index-stg.yml](../.github/workflows/index-stg.yml) が実行する。決まった 1 社を会社名と法人番号の両方から引けることを確かめたあと、`bench` の 117 件を、使用中の索引と新しい索引の両方で検索して比較する。データが更新されると応答も変わるので、変わった問い合わせが 1 割までなら切り替える。次のどれかに当てはまるときは切り替えず、ジョブが失敗する。
+
+- 応答が変わった問い合わせが 1 割を超えた
+- 入力のデータのバージョンが同じなのに応答が変わった
+- 読取回数かバイト数の合計が 5% を超えて増えた
+- 応答が同じ問い合わせで、読み込みの段数が増えた
+- 決まった 1 社を引けなかった、または検索がエラーになった
+
+最後の場合を除いて、新しい索引を R2 に置いてあるので、手元で `SDB_HOST=r2 pnpm exec sdb versions compare <ID>` を実行すると、変わった応答を前後で見比べられる。問題がなければ `SDB_HOST=r2 pnpm exec sdb versions deploy <ID>` で切り替える。検索の設定や列を変えた直後は、使用中の索引を同じ設定で読めないので比較しない。
+
+成功したら、新しい 3 つと使用中のものを残して、古いバージョンを R2 から消す。数えるのは、検索の設定と列が同じバージョンの中だけで、設定を変える前のものは残る。Actions の画面から手動でも実行できる。
 
 手元で古いバージョンを消すときは `SDB_HOST=r2 pnpm exec sdb versions prune --keep 3` を実行する。前のバージョンに戻すときは `SDB_HOST=r2 pnpm exec sdb versions list` で ID を確かめ、`SDB_HOST=r2 pnpm exec sdb versions deploy <ID>` を実行する。
 
 ### 証券コード（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の main が指すバージョンの `tables.json` から `reverse.securities` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の最新のバージョンの目録から `reverse.securities` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 

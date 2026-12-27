@@ -2,7 +2,7 @@ import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
 import { assetFiles, database } from "../src/assets";
-import { forward as forwardOf, loadCities, type Rule } from "../src/forward";
+import { citiesIn, forward as forwardOf, loadCities, type Rule } from "../src/forward";
 import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
@@ -17,6 +17,20 @@ const forward = async (query: Record<string, string>): Promise<Answer> => {
   const { source: _source, ...answer } = await singleResponse(query);
   return answer;
 };
+
+describe("citiesIn", () => {
+  it("市区町村で始まる住所の先頭の「県」を、都道府県名と読まない", () => {
+    const cities = [
+      { local_government_code: "092029", prefecture: "栃木県", city_and_county: "足利市" },
+      { local_government_code: "131016", prefecture: "東京都", city_and_county: "千代田区" },
+      { local_government_code: "453412", prefecture: "宮崎県", city_and_county: "北諸県郡三股町" },
+    ];
+    expect(citiesIn("北諸県郡三股町", cities)).toEqual([cities[2]]);
+    expect(citiesIn("足利市県町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("栃木県足利市県町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("東京都足利市県町", cities)).toEqual([]);
+  });
+});
 
 describe("/v1/forward", () => {
   it("商号と住所の市区町村で 1 件に決まれば matched", async () => {
@@ -60,6 +74,22 @@ describe("/v1/forward", () => {
     const answer = await forward({ name: "株式会社クエリア", address: "広島県府中市府川町" });
     expect(answer.status).toBe("matched");
     expect(answer.results[0].legal_entity_number).toBe("1000000000003");
+  });
+
+  it("住所の市と区の間に空白があっても、別の市の同じ名前の区と取り違えない", async () => {
+    // 東京都中央区の法人。「札幌市 中央区」を東京都中央区と読むと matched になる
+    const other = await forward({ name: "株式会社キャリアバンク", address: "札幌市 中央区" });
+    expect(other.status).toBe("candidates");
+    expect(other.results[0].evidence.city).toBe("mismatch");
+    const answer = await forward({ name: "クエリア", address: "北海道 札幌市 中央区" });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000005");
+  });
+
+  it("住所の先頭に郵便番号があっても、都道府県で市を区別する", async () => {
+    const answer = await forward({ name: "株式会社クエリア", address: "〒183-8703 東京都府中市" });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000002");
   });
 
   it("小書きの仮名と法人格の略記は正規化して一致させる", async () => {
