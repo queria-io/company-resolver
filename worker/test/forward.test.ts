@@ -267,6 +267,25 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
     });
   });
 
+  it("町字が違い、同じ都道府県のほかの市区町村に商号が同じ法人があれば matched にしない", async () => {
+    const answer = await forward({ name: "株式会社見本運輸", address: "東京都中央区八重洲1-1" });
+    expect(answer).toMatchObject({ status: "candidates", same_name_count: 1 });
+    expect(answer.results.slice(0, 2)).toMatchObject([
+      { legal_entity_number: "1000000000023", evidence: { name: "exact", town: "mismatch" } },
+      { legal_entity_number: "1000000000024", evidence: { name: "exact", city: "mismatch" } },
+    ]);
+  });
+
+  it("商号が同じ法人がほかの市区町村にあっても、町字が合うか、別の都道府県なら matched", async () => {
+    const [town, far] = await Promise.all([
+      forward({ name: "株式会社見本運輸", address: "東京都中央区日本橋1-2" }),
+      forward({ name: "株式会社見本商会", address: "東京都中央区八重洲1-1" }),
+    ]);
+    expect([town.status, far.status]).toEqual(["matched", "matched"]);
+    expect(town.results[0].legal_entity_number).toBe("1000000000023");
+    expect(far.results[0].legal_entity_number).toBe("1000000000025");
+  });
+
   it("住所に町字が無ければ、町字は比べない", async () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区" });
     expect(answer.status).toBe("matched");
@@ -478,6 +497,16 @@ describe("/v1/forward の先頭が法人・機関の名前の入力 (prefix_owne
     expect(answer.results[0].legal_entity_number).toBe("1000000000201");
     const numbers = answer.results.map((c) => c.legal_entity_number);
     expect(new Set(numbers).size).toBe(numbers.length);
+  });
+
+  it("機関の名前で始まる別の法人の誤字と読めるなら、機関に寄せない", async () => {
+    const answer = await forward({ name: "茨城県土浦農業協組同合", address: "茨城県土浦市" });
+    expect(answer.status).toBe("candidates");
+    expect(answer.results[0]).toMatchObject({
+      legal_entity_number: "1000000000022",
+      evidence: { name: "edit(2)" },
+    });
+    expect(answer.results.map((c) => c.evidence.name)).not.toContain("parent");
   });
 
   it("住所が親の機関と別の場所を指せば matched にしない", async () => {
