@@ -14,12 +14,20 @@ description:
     Sources: National Tax Agency Corporate Number Publication Site, National Tax Agency Qualified Invoice Issuer Publication Site, EDINET (Financial Services Agency), U.S. Securities and Exchange Commission, EDGAR (the SEC does not guarantee the content). Processed by Queria. National Tax Agency data is redistributed under terms based on the Public Data License (version 1.0). Timeliness, accuracy and completeness are not guaranteed.
 image: cover.png
 topics:
-  - 法人番号
-  - 名寄せ
-  - 企業マスタ
-  - 証券コード
-  - ティッカー
-  - インボイス
+  ja:
+    - 法人番号
+    - 名寄せ
+    - 企業マスタ
+    - 証券コード
+    - ティッカー
+    - インボイス
+  en:
+    - corporate number
+    - entity resolution
+    - company master
+    - securities code
+    - ticker
+    - invoice
 language: ja
 licenses:
   - JP-PDL-1.0
