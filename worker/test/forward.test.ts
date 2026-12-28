@@ -106,6 +106,17 @@ describe("citiesIn", () => {
       evidence: { city: "exact", town: "exact" },
     });
 
+    const variant = await forwardOf(
+      stub,
+      cities.map((c) => ({ ...c, city_and_county: c.city_and_county.replace("嘉手納", "聖籠") })),
+      { name: "社会福祉法人架空福祉", address: "沖縄県聖篭町字架空1-1" },
+    );
+    expect(variant.status).toBe("matched");
+    expect(variant.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      evidence: { city: "exact", town: "exact" },
+    });
+
     const mismatch = await forwardOf(stub, cities, {
       name: "社会福祉法人架空福祉",
       address: "沖縄県嘉手納町字別町1-1",
@@ -114,6 +125,41 @@ describe("citiesIn", () => {
       legal_entity_number: "2000000000002",
       evidence: { city: "exact", town: "mismatch" },
     });
+  });
+
+  it("郡名を省略し、異体字でも書かれた住所から市区町村を抽出する", () => {
+    const cities = [
+      { local_government_code: "403440", prefecture: "福岡県", city_and_county: "糟屋郡須惠町" },
+      { local_government_code: "153079", prefecture: "新潟県", city_and_county: "北蒲原郡聖籠町" },
+    ];
+    expect(citiesIn("福岡県須恵町須恵", cities)).toEqual([cities[0]]);
+    expect(citiesIn("新潟県聖篭町諏訪山", cities)).toEqual([cities[1]]);
+  });
+
+  it("市区町村名の小書き仮名・異体字の表記揺れを揃えて抽出する", () => {
+    const cities = [
+      {
+        local_government_code: "141062",
+        prefecture: "神奈川県",
+        city_and_county: "横浜市保土ケ谷区",
+      },
+      { local_government_code: "142077", prefecture: "神奈川県", city_and_county: "茅ヶ崎市" },
+      { local_government_code: "122246", prefecture: "千葉県", city_and_county: "鎌ケ谷市" },
+      { local_government_code: "042030", prefecture: "宮城県", city_and_county: "塩竈市" },
+      { local_government_code: "422045", prefecture: "長崎県", city_and_county: "諫早市" },
+      { local_government_code: "403440", prefecture: "福岡県", city_and_county: "糟屋郡須惠町" },
+      { local_government_code: "013617", prefecture: "北海道", city_and_county: "檜山郡江差町" },
+      { local_government_code: "153079", prefecture: "新潟県", city_and_county: "北蒲原郡聖籠町" },
+    ];
+    expect(citiesIn("神奈川県横浜市保土ヶ谷区川島町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("神奈川県茅ケ崎市萩園", cities)).toEqual([cities[1]]);
+    expect(citiesIn("千葉県鎌ヶ谷市南初富", cities)).toEqual([cities[2]]);
+    expect(citiesIn("宮城県塩釜市新浜町", cities)).toEqual([cities[3]]);
+    expect(citiesIn("宮城県塩竃市西玉川町", cities)).toEqual([cities[3]]);
+    expect(citiesIn("長崎県諌早市小長井町小川原浦", cities)).toEqual([cities[4]]);
+    expect(citiesIn("福岡県粕屋郡須恵町須恵", cities)).toEqual([cities[5]]);
+    expect(citiesIn("北海道桧山郡江差町字橋本町", cities)).toEqual([cities[6]]);
+    expect(citiesIn("新潟県北蒲原郡聖篭町諏訪山", cities)).toEqual([cities[7]]);
   });
 });
 

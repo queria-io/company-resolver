@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "../src/normalize";
+import {
+  coreName,
+  legalForm,
+  levenshtein,
+  nfkc,
+  normalizeAddress,
+  normalizeCity,
+  townOf,
+} from "../src/normalize";
 
 describe("normalize", () => {
   it("法人格を分けて商号の本体を取る", () => {
@@ -52,5 +60,19 @@ describe("normalize", () => {
     expect(townOf("紀尾井町")).not.toBe(townOf("麹町"));
     expect(townOf("1234番地")).toBeNull();
     expect(townOf("")).toBeNull();
+  });
+
+  it("市区町村名の表記揺れは文字数を変えずに小書きの仮名と異体字を揃える", () => {
+    expect(normalizeCity("神奈川県横浜市保土ヶ谷区")).toBe(
+      normalizeCity("神奈川県横浜市保土ケ谷区"),
+    );
+    expect(normalizeCity("神奈川県茅ケ崎市")).toBe(normalizeCity("神奈川県茅ヶ崎市"));
+    expect(normalizeCity("宮城県塩釜市")).toBe(normalizeCity("宮城県塩竈市"));
+    expect(normalizeCity("宮城県塩竃市")).toBe(normalizeCity("宮城県塩竈市"));
+    expect(normalizeCity("北海道桧山郡江差町")).toBe(normalizeCity("北海道檜山郡江差町"));
+    expect(normalizeCity("長崎県諌早市")).toBe(normalizeCity("長崎県諫早市"));
+    expect(normalizeCity("福岡県粕屋郡須恵町")).toBe(normalizeCity("福岡県糟屋郡須惠町"));
+    expect(normalizeCity("新潟県北蒲原郡聖篭町")).toBe(normalizeCity("新潟県北蒲原郡聖籠町"));
+    expect(normalizeCity("宮城県塩釜市新浜町").length).toBe("宮城県塩釜市新浜町".length);
   });
 });
