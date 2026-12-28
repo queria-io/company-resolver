@@ -4,7 +4,15 @@ import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
-import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "./normalize";
+import {
+  coreName,
+  legalForm,
+  levenshtein,
+  nfkc,
+  normalizeAddress,
+  normalizeCity,
+  townOf,
+} from "./normalize";
 
 export type City = Rows["cities"];
 type PublicBody = Rows["public_bodies"];
@@ -101,15 +109,17 @@ export type Answer = {
 
 /**
  * 住所に含まれる市区町村のうち名前が最も長いもの (「札幌市中央区」を「中央区」より優先)。
- * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る
+ * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る。
+ * 小書きの仮名 (ヶ/ケ) や異体字・旧字体の表記揺れを揃えて照合する
  */
 export const citiesIn = (address: string, cities: readonly City[]): City[] => {
-  const prefecture = cities.find((c) => address.startsWith(c.prefecture))?.prefecture;
+  const normAddress = normalizeCity(address);
+  const prefecture = cities.find((c) => normAddress.startsWith(c.prefecture))?.prefecture;
   const hits = cities.filter(
     (c) =>
       c.city_and_county !== "" &&
-      address.includes(c.city_and_county) &&
-      (prefecture === undefined || c.prefecture === prefecture),
+      (prefecture === undefined || c.prefecture === prefecture) &&
+      normAddress.includes(normalizeCity(c.city_and_county)),
   );
   const longest = Math.max(0, ...hits.map((c) => c.city_and_county.length));
   return hits.filter((c) => c.city_and_county.length === longest);
@@ -305,7 +315,10 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
-  const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_and_county) : -1;
+  const cityAt =
+    inCities.length > 0
+      ? normalizeCity(address).indexOf(normalizeCity(inCities[0].city_and_county))
+      : -1;
   return {
     input,
     on,

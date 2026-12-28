@@ -30,6 +30,32 @@ describe("citiesIn", () => {
     expect(citiesIn("栃木県足利市県町", cities)).toEqual([cities[0]]);
     expect(citiesIn("東京都足利市県町", cities)).toEqual([]);
   });
+
+  it("市区町村名の小書き仮名・異体字の表記揺れを揃えて抽出する", () => {
+    const cities = [
+      {
+        local_government_code: "141062",
+        prefecture: "神奈川県",
+        city_and_county: "横浜市保土ケ谷区",
+      },
+      { local_government_code: "142077", prefecture: "神奈川県", city_and_county: "茅ヶ崎市" },
+      { local_government_code: "122246", prefecture: "千葉県", city_and_county: "鎌ケ谷市" },
+      { local_government_code: "042030", prefecture: "宮城県", city_and_county: "塩竈市" },
+      { local_government_code: "422045", prefecture: "長崎県", city_and_county: "諫早市" },
+      { local_government_code: "403440", prefecture: "福岡県", city_and_county: "糟屋郡須惠町" },
+      { local_government_code: "013617", prefecture: "北海道", city_and_county: "檜山郡江差町" },
+      { local_government_code: "153079", prefecture: "新潟県", city_and_county: "北蒲原郡聖籠町" },
+    ];
+    expect(citiesIn("神奈川県横浜市保土ヶ谷区川島町1515-3", cities)).toEqual([cities[0]]);
+    expect(citiesIn("神奈川県茅ケ崎市萩園2767番地", cities)).toEqual([cities[1]]);
+    expect(citiesIn("千葉県鎌ヶ谷市南初富4-15-39", cities)).toEqual([cities[2]]);
+    expect(citiesIn("宮城県塩釜市新浜町2丁目1番3号", cities)).toEqual([cities[3]]);
+    expect(citiesIn("宮城県塩竃市西玉川町1番28号", cities)).toEqual([cities[3]]);
+    expect(citiesIn("長崎県諌早市小長井町小川原浦656番地", cities)).toEqual([cities[4]]);
+    expect(citiesIn("福岡県粕屋郡須恵町須恵705-8", cities)).toEqual([cities[5]]);
+    expect(citiesIn("北海道桧山郡江差町字橋本町147番地", cities)).toEqual([cities[6]]);
+    expect(citiesIn("新潟県北蒲原郡聖篭町諏訪山", cities)).toEqual([cities[7]]);
+  });
 });
 
 describe("/v1/forward", () => {
