@@ -10,6 +10,8 @@ GET /v1/forward?name=株式会社クエリア&address=東京都千代田区紀�
 
 `name` と `address` は 200 文字まで。応答は `status`（`matched` / `ambiguous` / `candidates` / `not_found`）、`same_name_count`、`results`（法人番号・商号・都道府県・市区町村・法人の状態 `status`（`active` / `closed`）・`close_date`・`successor_legal_entity_number`・`evidence`。旧商号と照合した候補は、その旧商号の `former_name` も）。`source.version` は索引のバージョン。ヘッダーの `X-Asset-Reads`・`X-Asset-Bytes` はその問い合わせで読んだ索引のファイルの数とバイト数。
 
+`address_kind` は住所の種類で、`headquarters`（本店）か `site`（支店・事業所）。渡さなければ、どちらか分からない住所として照合する。`status` の決め方だけが変わる（[../DESIGN.md](../DESIGN.md) の `address_kind`）。
+
 複数の企業をまとめて照合するときは、`POST /v1/forward/batch` の `queries` に配列を渡します。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。応答の `results` には、各入力に対する単件の正引きと同じ応答が入力順に並びます。IP ごとに 1 分 10 回まで（`BATCH_LIMITER`）。
 
 ```
@@ -33,7 +35,7 @@ GET /v1/reverse?legal_entity_number=1180301018771
 GET /v1/autocomplete?name=クエリア&limit=10
 ```
 
-大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで、超えると 413）を渡すと、ジョブの ID と進捗を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`、見出しの列の誤りで 400 になった要求は数えない）。
+大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで、超えると 413）を渡すと、ジョブの ID と進捗を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、住所の種類は `address_kind`（すべての行に効く）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`、見出しの列の誤りで 400 になった要求は数えない）。
 
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
