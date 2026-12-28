@@ -41,6 +41,11 @@ const addressParam = query(
   { type: "string", maxLength: 200 },
   "住所 (任意)。市区町村まであれば候補を絞る",
 );
+const addressKindParam = query(
+  "address_kind",
+  { type: "string", enum: ["headquarters", "site"] },
+  "住所の種類 (任意)。`headquarters` は本店、`site` は支店・事業所の住所。`site` では、商号の本体が同じ法人が全国に 1 件だけで市区町村も一致するときだけ `matched` にし、ほかは `candidates` にする。`headquarters` では、同じ都道府県のほかの市区町村に同じ商号の法人があっても `matched` にする。本店か事業所か分からなければ渡さない",
+);
 const limitParam = query(
   "limit",
   { type: "integer", minimum: 1, maximum: 20, default: 10 },
@@ -308,7 +313,7 @@ export const openapi = {
     "/v1/forward": {
       get: {
         summary: "企業名から法人番号の候補を返す",
-        parameters: [nameParam, addressParam, limitParam],
+        parameters: [nameParam, addressParam, addressKindParam, limitParam],
         responses: { 200: json(ref("Answer"), "照合の結果"), ...ERRORS },
       },
     },
@@ -337,6 +342,10 @@ export const openapi = {
                       properties: {
                         name: str(),
                         address: str(),
+                        address_kind: {
+                          ...addressKindParam.schema,
+                          description: addressKindParam.description,
+                        },
                         limit: limitParam.schema,
                       },
                     },
@@ -359,6 +368,10 @@ export const openapi = {
         parameters: [
           query("name", { type: "array", items: { type: "string" } }, "企業名", true),
           query("address", { type: "array", items: { type: "string" } }, "住所"),
+          {
+            ...addressKindParam,
+            description: `${addressKindParam.description}。すべての問い合わせに効く`,
+          },
           limitParam,
         ],
         responses: { 200: json(batchResponse, "name と同じ順の結果"), ...ERRORS },
@@ -464,6 +477,10 @@ export const openapi = {
             { type: "string" },
             "住所の列。既定は見出しに address があればその列",
           ),
+          {
+            ...addressKindParam,
+            description: `${addressKindParam.description}。すべての行に効く`,
+          },
           query(
             "encoding",
             { type: "string", enum: ["utf-8", "shift_jis"], default: "utf-8" },

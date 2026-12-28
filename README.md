@@ -27,6 +27,14 @@
 
 `GET /v1/forward` と `GET /v1/autocomplete` は候補を `results` に返します。`limit` の既定は 10 件、上限は 20 件です。
 
+`GET /v1/forward` の `address` が本店の住所か事業所の住所か分かっているときは、`address_kind` で指定できます。変わるのは `status` だけで、候補の並び順は同じです。
+
+- `headquarters`（本店）: 町字が違い、同じ都道府県のほかの市区町村に同じ商号の法人があっても、`matched` にします
+- `site`（支店・事業所）: 同じ商号の法人が全国に 1 件だけで、市区町村も一致するときだけ `matched` にし、ほかは `candidates` にします
+- 指定しないとき: 本店か事業所か分からない住所として照合します
+
+`/v1/forward/batch` の POST では問い合わせごとに、GET と `/v1/jobs` では全件に 1 つを指定します。
+
 `/v1/forward/batch` は、入力と同じ順に単件の正引きと同じ応答を `results` に並べます。1 回の照合で使う CPU 時間と GET の URL の長さを抑えるため、GET・POST ともに上限は 20 件です。
 
 JSON の出典は本文の `source` にあり、索引のバージョンは `source.version` で確認できます。CSV の結果では `X-Data-Version` ヘッダーで確認できます。未定義のクエリパラメータや POST の JSON のキーを指定すると、入れ子のキーも含めて HTTP 400（`invalid_request`）を返します。

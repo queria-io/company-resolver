@@ -214,6 +214,17 @@ describe("/v1/jobs", () => {
     expect(text).toContain("株式会社クエリア,広島県府中市,1000000000003,matched");
   });
 
+  it("address_kind をすべての行に使い、誤った値は 400", async () => {
+    const csv = "name,address\n株式会社見本商会,東京都中央区八重洲1-1\n";
+    const res = await post(csv, "?address_kind=site");
+    expect(res.status).toBe(202);
+    const job = (await res.json()) as JobStatus;
+    await processAll(job);
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    expect(text).toContain("1000000000025,candidates");
+    expect((await post(csv, "?address_kind=branch")).status).toBe(400);
+  });
+
   it("終わるまでは running で、結果は 409", async () => {
     const res = await post("name\n株式会社クエリア\n");
     const job = (await res.json()) as JobStatus;
