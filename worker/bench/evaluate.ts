@@ -4,9 +4,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { type AssetLog, type Files, database } from "../src/assets";
-import { type City, forward, loadCities, type Rule } from "../src/forward";
+import { type AddressKind, type City, forward, loadCities, type Rule } from "../src/forward";
 
-export type Query = { truth: string; name: string; address: string | null };
+export type Query = {
+  truth: string;
+  name: string;
+  address: string | null;
+  address_kind?: AddressKind;
+};
 export type Result = {
   n: number;
   matched: number;
@@ -58,7 +63,7 @@ export const evaluate = async (
     const answer = await forward(
       await database(files, log),
       cities,
-      { name: q.name, address: q.address ?? undefined },
+      { name: q.name, address: q.address ?? undefined, address_kind: q.address_kind },
       off,
     );
     r.ms.push(performance.now() - t0);
