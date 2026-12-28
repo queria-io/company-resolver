@@ -1,8 +1,9 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
-import { assetFiles, database } from "../src/assets";
+import { assetFiles, database, type Client } from "../src/assets";
 import { citiesIn, forward as forwardOf, loadCities, type Rule } from "../src/forward";
+import { townOf } from "../src/normalize";
 import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
@@ -29,6 +30,90 @@ describe("citiesIn", () => {
     expect(citiesIn("足利市県町", cities)).toEqual([cities[0]]);
     expect(citiesIn("栃木県足利市県町", cities)).toEqual([cities[0]]);
     expect(citiesIn("東京都足利市県町", cities)).toEqual([]);
+  });
+
+  it("都道府県名がありそのままの市区町村名が無ければ、都道府県直後の郡名を除いた町村名で一致させる", () => {
+    const cities = [
+      { local_government_code: "123293", prefecture: "千葉県", city_and_county: "印旛郡栄町" },
+      { local_government_code: "453412", prefecture: "宮崎県", city_and_county: "北諸県郡三股町" },
+      { local_government_code: "473278", prefecture: "沖縄県", city_and_county: "中頭郡北中城村" },
+      { local_government_code: "473286", prefecture: "沖縄県", city_and_county: "中頭郡中城村" },
+    ];
+    expect(citiesIn("宮崎県三股町五本松", cities)).toEqual([cities[1]]);
+    expect(citiesIn("沖縄県北中城村字仲順", cities)).toEqual([cities[2]]);
+    expect(citiesIn("沖縄県中城村字奥間", cities)).toEqual([cities[3]]);
+    // 都道府県名が無い場合と都道府県が違う場合は、郡名を除いた町村名で一致させない
+    expect(citiesIn("三股町五本松", cities)).toEqual([]);
+    expect(citiesIn("東京都三股町五本松", cities)).toEqual([]);
+    // 市名の後ろの町字が郡付き町村名と同じでも、先頭一致でないため誤一致しない
+    expect(citiesIn("千葉県松戸市栄町", cities)).toEqual([]);
+  });
+
+  it("郡名を省略した住所でも市区町村と町字を照合し、別県の同名法人に決めない", async () => {
+    const cities = [
+      { local_government_code: "292096", prefecture: "奈良県", city_and_county: "生駒市" },
+      { local_government_code: "473251", prefecture: "沖縄県", city_and_county: "中頭郡嘉手納町" },
+    ];
+    const rows = [
+      {
+        core: "社会福祉法人架空福祉",
+        local_government_code: "292096",
+        legal_entity_number: "2000000000001",
+        legal_form: null,
+        name: "社会福祉法人架空福祉",
+        former: null,
+        town: townOf("架空町1-1"),
+      },
+      {
+        core: "社会福祉法人架空福祉",
+        local_government_code: "473251",
+        legal_entity_number: "2000000000002",
+        legal_form: null,
+        name: "社会福祉法人架空福祉",
+        former: null,
+        town: townOf("字架空1-1"),
+      },
+    ];
+    const stub = {
+      cities: { all: async () => cities },
+      public_bodies: { all: async () => [] },
+      closed_names: { byName: async () => [] },
+      exact_names: {
+        byName: async (key: string) => rows.filter((r) => r.core === key),
+        byText: {
+          terms: async () => [{ text: "社会", df: 2, idf: 1 }],
+          matches: (async (terms, opts) => {
+            const codes = opts?.where?.local_government_code;
+            return rows
+              .filter(
+                (r) =>
+                  !codes || (r.local_government_code && codes.includes(r.local_government_code)),
+              )
+              .map((row) => ({ row, terms }));
+          }) as Client["exact_names"]["byText"]["matches"],
+        },
+      },
+    } as unknown as Client;
+
+    const matched = await forwardOf(stub, cities, {
+      name: "社会福祉法人架空福祉",
+      address: "沖縄県嘉手納町字架空1-1",
+    });
+    expect(matched.status).toBe("matched");
+    expect(matched.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      city: "中頭郡嘉手納町",
+      evidence: { city: "exact", town: "exact" },
+    });
+
+    const mismatch = await forwardOf(stub, cities, {
+      name: "社会福祉法人架空福祉",
+      address: "沖縄県嘉手納町字別町1-1",
+    });
+    expect(mismatch.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      evidence: { city: "exact", town: "mismatch" },
+    });
   });
 });
 
