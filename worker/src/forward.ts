@@ -4,7 +4,15 @@ import type { Rows } from "./sdb.generated";
 import { nameCandidates, type TextCandidates, type TextMatch } from "./name-search";
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
-import { coreName, legalForm, levenshtein, nfkc, normalizeAddress, townOf } from "./normalize";
+import {
+  coreName,
+  legalForm,
+  levenshtein,
+  nfkc,
+  normalizeAddress,
+  normalizeCity,
+  townOf,
+} from "./normalize";
 
 export type City = Rows["cities"];
 type PublicBody = Rows["public_bodies"];
@@ -109,20 +117,43 @@ export type Answer = {
   results: Candidate[];
 };
 
+const COUNTY_TOWN = /^.+郡(.+[町村])$/;
+
+/** 郡名を含む町村の、郡名を除いた町村名 (「北諸県郡三股町」→「三股町」)。郡名が無い市区町村は null */
+const townWithoutCounty = (cityAndCounty: string): string | null =>
+  COUNTY_TOWN.exec(cityAndCounty)?.[1] ?? null;
+
 /**
  * 住所に含まれる市区町村のうち名前が最も長いもの (「札幌市中央区」を「中央区」より優先)。
- * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る
+ * 住所が都道府県名で始まるときは、その都道府県の市区町村だけを見る。
+ * そのままの市区町村名が無ければ、都道府県名の直後にある郡名を除いた町村名も見る
+ * 小書きの仮名 (ヶ/ケ) や異体字・旧字体の表記揺れを揃えて照合する
  */
 export const citiesIn = (address: string, cities: readonly City[]): City[] => {
-  const prefecture = cities.find((c) => address.startsWith(c.prefecture))?.prefecture;
+  const normAddress = normalizeCity(address);
+  const prefecture = cities.find((c) => normAddress.startsWith(c.prefecture))?.prefecture;
   const hits = cities.filter(
     (c) =>
       c.city_and_county !== "" &&
-      address.includes(c.city_and_county) &&
-      (prefecture === undefined || c.prefecture === prefecture),
+      (prefecture === undefined || c.prefecture === prefecture) &&
+      normAddress.includes(normalizeCity(c.city_and_county)),
   );
-  const longest = Math.max(0, ...hits.map((c) => c.city_and_county.length));
-  return hits.filter((c) => c.city_and_county.length === longest);
+  if (hits.length > 0) {
+    const longest = Math.max(...hits.map((c) => c.city_and_county.length));
+    return hits.filter((c) => c.city_and_county.length === longest);
+  }
+  if (prefecture === undefined) return [];
+  const rest = normAddress.slice(prefecture.length);
+  const byTown = cities.flatMap((c) => {
+    if (c.prefecture !== prefecture) return [];
+    const town = townWithoutCounty(c.city_and_county);
+    return town !== null && rest.startsWith(normalizeCity(town))
+      ? [{ city: c, len: town.length }]
+      : [];
+  });
+  if (byTown.length === 0) return [];
+  const longest = Math.max(...byTown.map((x) => x.len));
+  return byTown.filter((x) => x.len === longest).map((x) => x.city);
 };
 
 /** 市区町村の一覧 (約 1,900 行)。索引のバージョンごとに 1 回だけ読む */
@@ -308,6 +339,20 @@ const answerOf = (
   };
 };
 
+/**
+ * 住所から市区町村に一致した部分の後ろを取り出す (町字番号の計算用)。
+ * normalizeCity は文字数を変えないので、揃えた文字列で見つけた位置で元の住所を切り出す
+ */
+const restAfterCity = (address: string, city: City): string | null => {
+  const normAddress = normalizeCity(address);
+  const at = normAddress.indexOf(normalizeCity(city.city_and_county));
+  if (at >= 0) return address.slice(at + city.city_and_county.length);
+  const town = townWithoutCounty(city.city_and_county);
+  return town !== null && normAddress.startsWith(normalizeCity(city.prefecture + town))
+    ? address.slice(city.prefecture.length + town.length)
+    : null;
+};
+
 const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>): Query => {
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
@@ -315,7 +360,7 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
   const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
-  const cityAt = inCities.length > 0 ? address.indexOf(inCities[0].city_and_county) : -1;
+  const rest = inCities.length > 0 ? restAfterCity(address, inCities[0]) : null;
   return {
     input,
     on,
@@ -323,7 +368,7 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     lf,
     core: coreName(name),
     cityCodes,
-    town: cityAt < 0 ? null : townOf(address.slice(cityAt + inCities[0].city_and_county.length)),
+    town: rest === null ? null : townOf(rest),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
     legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
     cityOk: (p) => p.local_government_code !== null && cityCodes.has(p.local_government_code),

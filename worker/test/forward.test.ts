@@ -1,8 +1,9 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
-import { assetFiles, database } from "../src/assets";
+import { assetFiles, database, type Client } from "../src/assets";
 import { citiesIn, forward as forwardOf, loadCities, type Rule } from "../src/forward";
+import { townOf } from "../src/normalize";
 import worker, { app } from "../src/index";
 import type { Answer } from "../src/forward";
 
@@ -29,6 +30,136 @@ describe("citiesIn", () => {
     expect(citiesIn("足利市県町", cities)).toEqual([cities[0]]);
     expect(citiesIn("栃木県足利市県町", cities)).toEqual([cities[0]]);
     expect(citiesIn("東京都足利市県町", cities)).toEqual([]);
+  });
+
+  it("都道府県名がありそのままの市区町村名が無ければ、都道府県直後の郡名を除いた町村名で一致させる", () => {
+    const cities = [
+      { local_government_code: "123293", prefecture: "千葉県", city_and_county: "印旛郡栄町" },
+      { local_government_code: "453412", prefecture: "宮崎県", city_and_county: "北諸県郡三股町" },
+      { local_government_code: "473278", prefecture: "沖縄県", city_and_county: "中頭郡北中城村" },
+      { local_government_code: "473286", prefecture: "沖縄県", city_and_county: "中頭郡中城村" },
+    ];
+    expect(citiesIn("宮崎県三股町五本松", cities)).toEqual([cities[1]]);
+    expect(citiesIn("沖縄県北中城村字仲順", cities)).toEqual([cities[2]]);
+    expect(citiesIn("沖縄県中城村字奥間", cities)).toEqual([cities[3]]);
+    // 都道府県名が無い場合と都道府県が違う場合は、郡名を除いた町村名で一致させない
+    expect(citiesIn("三股町五本松", cities)).toEqual([]);
+    expect(citiesIn("東京都三股町五本松", cities)).toEqual([]);
+    // 市名の後ろの町字が郡付き町村名と同じでも、先頭一致でないため誤一致しない
+    expect(citiesIn("千葉県松戸市栄町", cities)).toEqual([]);
+  });
+
+  it("郡名を省略した住所でも市区町村と町字を照合し、別県の同名法人に決めない", async () => {
+    const cities = [
+      { local_government_code: "292096", prefecture: "奈良県", city_and_county: "生駒市" },
+      { local_government_code: "473251", prefecture: "沖縄県", city_and_county: "中頭郡嘉手納町" },
+    ];
+    const rows = [
+      {
+        core: "社会福祉法人架空福祉",
+        local_government_code: "292096",
+        legal_entity_number: "2000000000001",
+        legal_form: null,
+        name: "社会福祉法人架空福祉",
+        former: null,
+        town: townOf("架空町1-1"),
+      },
+      {
+        core: "社会福祉法人架空福祉",
+        local_government_code: "473251",
+        legal_entity_number: "2000000000002",
+        legal_form: null,
+        name: "社会福祉法人架空福祉",
+        former: null,
+        town: townOf("字架空1-1"),
+      },
+    ];
+    const stub = {
+      cities: { all: async () => cities },
+      public_bodies: { all: async () => [] },
+      closed_names: { byName: async () => [] },
+      exact_names: {
+        byName: async (key: string) => rows.filter((r) => r.core === key),
+        byText: {
+          terms: async () => [{ text: "社会", df: 2, idf: 1 }],
+          matches: (async (terms, opts) => {
+            const codes = opts?.where?.local_government_code;
+            return rows
+              .filter(
+                (r) =>
+                  !codes || (r.local_government_code && codes.includes(r.local_government_code)),
+              )
+              .map((row) => ({ row, terms }));
+          }) as Client["exact_names"]["byText"]["matches"],
+        },
+      },
+    } as unknown as Client;
+
+    const matched = await forwardOf(stub, cities, {
+      name: "社会福祉法人架空福祉",
+      address: "沖縄県嘉手納町字架空1-1",
+    });
+    expect(matched.status).toBe("matched");
+    expect(matched.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      city: "中頭郡嘉手納町",
+      evidence: { city: "exact", town: "exact" },
+    });
+
+    const variant = await forwardOf(
+      stub,
+      cities.map((c) => ({ ...c, city_and_county: c.city_and_county.replace("嘉手納", "聖籠") })),
+      { name: "社会福祉法人架空福祉", address: "沖縄県聖篭町字架空1-1" },
+    );
+    expect(variant.status).toBe("matched");
+    expect(variant.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      evidence: { city: "exact", town: "exact" },
+    });
+
+    const mismatch = await forwardOf(stub, cities, {
+      name: "社会福祉法人架空福祉",
+      address: "沖縄県嘉手納町字別町1-1",
+    });
+    expect(mismatch.results[0]).toMatchObject({
+      legal_entity_number: "2000000000002",
+      evidence: { city: "exact", town: "mismatch" },
+    });
+  });
+
+  it("郡名を省略し、異体字でも書かれた住所から市区町村を抽出する", () => {
+    const cities = [
+      { local_government_code: "403440", prefecture: "福岡県", city_and_county: "糟屋郡須惠町" },
+      { local_government_code: "153079", prefecture: "新潟県", city_and_county: "北蒲原郡聖籠町" },
+    ];
+    expect(citiesIn("福岡県須恵町須恵", cities)).toEqual([cities[0]]);
+    expect(citiesIn("新潟県聖篭町諏訪山", cities)).toEqual([cities[1]]);
+  });
+
+  it("市区町村名の小書き仮名・異体字の表記揺れを揃えて抽出する", () => {
+    const cities = [
+      {
+        local_government_code: "141062",
+        prefecture: "神奈川県",
+        city_and_county: "横浜市保土ケ谷区",
+      },
+      { local_government_code: "142077", prefecture: "神奈川県", city_and_county: "茅ヶ崎市" },
+      { local_government_code: "122246", prefecture: "千葉県", city_and_county: "鎌ケ谷市" },
+      { local_government_code: "042030", prefecture: "宮城県", city_and_county: "塩竈市" },
+      { local_government_code: "422045", prefecture: "長崎県", city_and_county: "諫早市" },
+      { local_government_code: "403440", prefecture: "福岡県", city_and_county: "糟屋郡須惠町" },
+      { local_government_code: "013617", prefecture: "北海道", city_and_county: "檜山郡江差町" },
+      { local_government_code: "153079", prefecture: "新潟県", city_and_county: "北蒲原郡聖籠町" },
+    ];
+    expect(citiesIn("神奈川県横浜市保土ヶ谷区川島町", cities)).toEqual([cities[0]]);
+    expect(citiesIn("神奈川県茅ケ崎市萩園", cities)).toEqual([cities[1]]);
+    expect(citiesIn("千葉県鎌ヶ谷市南初富", cities)).toEqual([cities[2]]);
+    expect(citiesIn("宮城県塩釜市新浜町", cities)).toEqual([cities[3]]);
+    expect(citiesIn("宮城県塩竃市西玉川町", cities)).toEqual([cities[3]]);
+    expect(citiesIn("長崎県諌早市小長井町小川原浦", cities)).toEqual([cities[4]]);
+    expect(citiesIn("福岡県粕屋郡須恵町須恵", cities)).toEqual([cities[5]]);
+    expect(citiesIn("北海道桧山郡江差町字橋本町", cities)).toEqual([cities[6]]);
+    expect(citiesIn("新潟県北蒲原郡聖篭町諏訪山", cities)).toEqual([cities[7]]);
   });
 });
 
