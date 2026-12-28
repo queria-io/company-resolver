@@ -19,7 +19,15 @@ import {
   sourceOf,
 } from "./attribution";
 import { autocomplete, MAX_LIMIT as MAX_SUGGESTIONS } from "./autocomplete";
-import { forward, forwardMany, type Input, loadCities, type QueryKind } from "./forward";
+import {
+  ADDRESS_KINDS,
+  type AddressKind,
+  forward,
+  forwardMany,
+  type Input,
+  loadCities,
+  type QueryKind,
+} from "./forward";
 import {
   consumeJobs,
   createJob,
@@ -76,7 +84,7 @@ const app = apiApp<AppEnv>("company-resolver", undefined, {
     "/v1/forward/batch": (body, query) => rows(body.queries ?? query.getAll("name"), MAX_BATCH),
   },
 });
-const forwardParams = ["name", "address", "limit"];
+const forwardParams = ["name", "address", "address_kind", "limit"];
 
 const RATE_LIMITED = "Too many calls. Wait a little and call again";
 
@@ -90,8 +98,17 @@ const limitOf = (limit: unknown, max: number): number | string => {
     : `limit must be an integer from 1 to ${max}`;
 };
 
+const isAddressKind = (kind: unknown): kind is AddressKind => ADDRESS_KINDS.some((k) => k === kind);
+
+const ADDRESS_KIND_INVALID = `address_kind must be ${ADDRESS_KINDS.join(" or ")}`;
+
 /** 問い合わせの検査。name は必須、limit は 1〜MAX_LIMIT。誤りがあれば文言を返す */
-const inputOf = (name: unknown, address: unknown, limit: unknown): Input | string => {
+const inputOf = (
+  name: unknown,
+  address: unknown,
+  addressKind: unknown,
+  limit: unknown,
+): Input | string => {
   if (typeof name !== "string" || name.trim() === "") return "name is required";
   if (Array.from(name.trim()).length > MAX_NAME_LENGTH) {
     return `name must be at most ${MAX_NAME_LENGTH} characters`;
@@ -102,9 +119,17 @@ const inputOf = (name: unknown, address: unknown, limit: unknown): Input | strin
   if (typeof address === "string" && Array.from(address.trim()).length > MAX_ADDRESS_LENGTH) {
     return `address must be at most ${MAX_ADDRESS_LENGTH} characters`;
   }
+  // 無い・null・空は、住所の種類が分からないものとして読む (address と同じ)
+  const kind = addressKind || undefined;
+  if (kind !== undefined && !isAddressKind(kind)) return ADDRESS_KIND_INVALID;
   const n = limitOf(limit, MAX_LIMIT);
   if (typeof n === "string") return n;
-  return { name: name.trim(), address: address?.trim() || undefined, limit: n };
+  return {
+    name: name.trim(),
+    address: address?.trim() || undefined,
+    address_kind: kind,
+    limit: n,
+  };
 };
 
 /** 索引を読む口と、読んだファイルの数・量 */
@@ -147,7 +172,12 @@ const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
 
 app.get("/v1/forward", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
-  const input = inputOf(c.req.query("name"), c.req.query("address"), c.req.query("limit"));
+  const input = inputOf(
+    c.req.query("name"),
+    c.req.query("address"),
+    c.req.query("address_kind"),
+    c.req.query("limit"),
+  );
   if (typeof input === "string") return fail("invalid_request", input);
   const { read, log, version, finish } = await assets(c.env, "single");
   const answer = await forward(read, await loadCities(read), input, undefined, logKind("single"));
@@ -189,7 +219,7 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
       return fail("invalid_request", `queries[${i}]: each query must be an object`);
     }
     rejectUnknown(q, forwardParams);
-    const input = inputOf(q.name, q.address, q.limit);
+    const input = inputOf(q.name, q.address, q.address_kind, q.limit);
     if (typeof input === "string") return fail("invalid_request", `queries[${i}]: ${input}`);
     inputs.push(input);
   }
@@ -229,7 +259,7 @@ app.post(
 );
 
 // URL だけで呼ぶ口 (DuckDB の read_json など)。name を繰り返して渡す。address は渡すなら name と同じ数だけ
-// 同じ順に繰り返す (無い社は空)。limit はすべての問い合わせに効く
+// 同じ順に繰り返す (無い社は空)。address_kind と limit はすべての問い合わせに効く
 app.get("/v1/forward/batch", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const names = c.req.queries("name") ?? [];
@@ -237,15 +267,16 @@ app.get("/v1/forward/batch", async (c) => {
   if (addresses && addresses.length !== names.length) {
     return fail("invalid_request", "Pass as many address values as name values");
   }
+  const address_kind = c.req.query("address_kind");
   const limit = c.req.query("limit");
   return forwardBatch(
     c,
-    names.map((name, i) => ({ name, address: addresses?.[i], limit })),
+    names.map((name, i) => ({ name, address: addresses?.[i], address_kind, limit })),
   );
 });
 
 // 大きな CSV を非同期に照合する。本文に CSV (見出しの行が必要) を渡す。name_column (既定 name) が企業名、
-// address_column (既定 address、無ければ住所なし) が住所の列。encoding は utf-8 (既定) か shift_jis
+// address_column (既定 address、無ければ住所なし) が住所の列。address_kind はすべての行に効く。encoding は utf-8 (既定) か shift_jis
 const JOB_ERROR_CODE = {
   400: "invalid_request",
   413: "payload_too_large",
@@ -253,7 +284,12 @@ const JOB_ERROR_CODE = {
 } as const;
 
 app.post("/v1/jobs", async (c) => {
-  rejectUnknown(new URL(c.req.url).searchParams, ["encoding", "name_column", "address_column"]);
+  rejectUnknown(new URL(c.req.url).searchParams, [
+    "encoding",
+    "name_column",
+    "address_column",
+    "address_kind",
+  ]);
   // 大きな CSV の照合は Pro のキーだけ。照合しないとき (KEYS が無いテスト・手元) は通す
   if (c.env.KEYS && tierOf(c) !== "pro") {
     return errorResponse(new ApiError("pro_required", "CSV jobs need a Pro API key", 403));
@@ -264,6 +300,10 @@ app.post("/v1/jobs", async (c) => {
   if (!["utf-8", "shift_jis"].includes(encoding)) {
     return fail("invalid_request", "encoding must be utf-8 or shift_jis");
   }
+  const addressKind = c.req.query("address_kind") || undefined;
+  if (addressKind !== undefined && !isAddressKind(addressKind)) {
+    return fail("invalid_request", ADDRESS_KIND_INVALID);
+  }
   const body = c.req.raw.body;
   if (!body) return fail("invalid_request", "Pass the CSV in the body");
   const ip = c.req.header("cf-connecting-ip");
@@ -273,6 +313,7 @@ app.post("/v1/jobs", async (c) => {
     encoding,
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
+    addressKind,
     // 回数は見出しを確かめたあとに数える (列の名前の誤りで回数を使わない)
     limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
     version,

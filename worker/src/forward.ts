@@ -11,7 +11,16 @@ type PublicBody = Rows["public_bodies"];
 
 /** 編集距離で比べる候補の数 (全国と、住所の市区町村の中から、それぞれ) */
 const COMPARE_TOP = 100;
-export type Input = { name: string; address?: string; limit?: number };
+/** 入力の住所の種類。headquarters は本店、site は支店・事業所 */
+export const ADDRESS_KINDS = ["headquarters", "site"] as const;
+export type AddressKind = (typeof ADDRESS_KINDS)[number];
+/** address_kind を渡さなければ、address が本店か事業所か分からないものとして照合する */
+export type Input = {
+  name: string;
+  address?: string;
+  address_kind?: AddressKind;
+  limit?: number;
+};
 
 /**
  * 照合の規則 (DESIGN.md の「照合の規則」の表と同じ ID)。bench/ablate.ts が 1 つずつ外して、精度への効き目を測る。
@@ -28,6 +37,7 @@ export const RULES = [
   "former_name",
   "town_match",
   "closed_company",
+  "address_kind",
 ] as const;
 export type Rule = (typeof RULES)[number];
 
@@ -333,6 +343,23 @@ const samePrefecture = (a: Row, b: Row): boolean =>
   a.local_government_code !== null &&
   a.local_government_code.slice(0, 2) === b.local_government_code?.slice(0, 2);
 
+/** address_kind: 住所の種類が kind と分かっているか */
+const addressIs = (q: Query, kind: AddressKind): boolean =>
+  q.on("address_kind") && q.input.address_kind === kind;
+
+/**
+ * address_kind: 事業所の住所では、本店がほかの市区町村にある同じ商号の法人を指すことがある。商号の本体が同じ法人が
+ * 全国でその 1 件だけで、市区町村も一致するときだけ matched のままにし、ほかは candidates にする
+ */
+const confirmSite = (q: Query, exact: readonly Row[], answer: Answer): Answer => {
+  if (!addressIs(q, "site") || answer.status !== "matched") return answer;
+  const [top] = answer.results;
+  const unique = exact.every((p) => p.legal_entity_number === top.legal_entity_number);
+  return unique && top.evidence.city === "exact" && top.evidence.name !== "parent"
+    ? answer
+    : { ...answer, status: "candidates" };
+};
+
 /** city_match: 住所の市区町村が分かるときは、市区町村まで一致して初めて一致とみなす */
 const cityMatches = (q: Query, p: Row): boolean =>
   !q.on("city_match") || q.cityCodes.size === 0 || q.cityOk(p);
@@ -594,12 +621,14 @@ const answerByFuzzy = (
     owner === null || closed.length > 0 ? null : ownerAnswer(q, cityOf, owner, exact, ranked);
   if (byOwner) return byOwner;
   // town_match: 町字が違い、近い商号 (1 文字違いまで) に町字の合う法人があるか、同じ都道府県のほかの市区町村に
-  // 商号が同じ法人があれば (入力はその法人の支店の住所と読める)、商号が同じでも 1 件に決めない
+  // 商号が同じ法人があれば (入力はその法人の支店の住所と読める)、商号が同じでも 1 件に決めない。
+  // 本店の住所と分かっていれば (address_kind)、支店の住所とは読まない
   const townRival =
     top !== undefined &&
     townMismatch(q, top.p) &&
     (ranked.some((r) => r !== top && r.ed <= 1 && townOk(q, r.p)) ||
-      exact.some((p) => q.legalOk(p) && !q.cityOk(p) && samePrefecture(p, top.p)));
+      (!addressIs(q, "headquarters") &&
+        exact.some((p) => q.legalOk(p) && !q.cityOk(p) && samePrefecture(p, top.p))));
   const isExact =
     top !== undefined &&
     top.ed === 0 &&
@@ -639,7 +668,8 @@ export const forwardMany = async (
   const answers: Answer[] = [];
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
-    const found = answerByExact(q, cityOf, rows[i]);
+    const byExact = answerByExact(q, cityOf, rows[i]);
+    const found = byExact && confirmSite(q, rows[i], byExact);
     const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
       by,
       status,
@@ -661,7 +691,11 @@ export const forwardMany = async (
           )
         : null,
     ]);
-    const answer = answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner);
+    const answer = confirmSite(
+      q,
+      rows[i],
+      answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner),
+    );
     note?.(kind("text", answer.status));
     answers.push(answer);
   }

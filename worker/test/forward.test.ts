@@ -293,6 +293,95 @@ describe("/v1/forward の町字の比較 (town_match)", () => {
   });
 });
 
+describe("/v1/forward の住所の種類 (address_kind)", () => {
+  it("本店の住所と分かっていれば、同じ都道府県に商号が同じ法人があっても matched", async () => {
+    const answer = await forward({
+      name: "株式会社見本運輸",
+      address: "東京都中央区八重洲1-1",
+      address_kind: "headquarters",
+    });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000023");
+  });
+
+  it("本店の住所でも、町字の合う近い商号の法人があれば matched にしない", async () => {
+    const answer = await forward({
+      name: "株式会社サンプル",
+      address: "東京都中央区銀座2-4",
+      address_kind: "headquarters",
+    });
+    expect(answer.status).toBe("candidates");
+  });
+
+  it("事業所の住所なら、商号が同じ法人がほかの市区町村にあれば、町字が合っても candidates にして両方を返す", async () => {
+    const answers = await Promise.all([
+      forward({
+        name: "株式会社見本運輸",
+        address: "東京都中央区日本橋1-2",
+        address_kind: "site",
+      }),
+      forward({
+        name: "株式会社見本商会",
+        address: "東京都中央区八重洲1-1",
+        address_kind: "site",
+      }),
+    ]);
+    expect(answers.map((a) => a.status)).toEqual(["candidates", "candidates"]);
+    expect(answers.map((a) => a.results.slice(0, 2).map((c) => c.legal_entity_number))).toEqual([
+      ["1000000000023", "1000000000024"],
+      ["1000000000025", "1000000000026"],
+    ]);
+  });
+
+  it("事業所の住所でも、商号が同じ法人が全国に 1 件だけで市区町村が一致すれば matched", async () => {
+    const answer = await forward({
+      name: "株式会社サンプル",
+      address: "東京都中央区八重洲1-1",
+      address_kind: "site",
+    });
+    expect(answer.status).toBe("matched");
+    expect(answer.results[0].legal_entity_number).toBe("1000000000017");
+  });
+
+  it("事業所の住所では、市区町村が分からない入力と、機関の部局の名前は matched にしない", async () => {
+    const plain = await Promise.all([
+      forward({ name: "株式会社サンプル" }),
+      forward({ name: "茨城県土浦土木事務所", address: "茨城県土浦市" }),
+    ]);
+    const site = await Promise.all([
+      forward({ name: "株式会社サンプル", address_kind: "site" }),
+      forward({ name: "茨城県土浦土木事務所", address: "茨城県土浦市", address_kind: "site" }),
+    ]);
+    expect(plain.map((a) => a.status)).toEqual(["matched", "matched"]);
+    expect(site.map((a) => a.status)).toEqual(["candidates", "candidates"]);
+    expect(site.map((a) => a.results)).toEqual(plain.map((a) => a.results));
+  });
+
+  it("単件・まとめて (GET・POST) のどれでも address_kind を読み、誤った値は 400", async () => {
+    const query = { name: "株式会社見本商会", address: "東京都中央区八重洲1-1" };
+    const get = (path: string, kind: string) =>
+      app.request(`${path}?${new URLSearchParams({ ...query, address_kind: kind })}`, {}, env);
+    const post = (kind: string) =>
+      app.request(
+        "/v1/forward/batch",
+        { method: "POST", body: JSON.stringify({ queries: [{ ...query, address_kind: kind }] }) },
+        env,
+      );
+    const single = (await (await get("/v1/forward", "site")).json()) as Answer;
+    expect(single.status).toBe("candidates");
+    for (const res of [await get("/v1/forward/batch", "site"), await post("site")]) {
+      const body = (await res.json()) as { results: Answer[] };
+      expect(body.results.map((a) => a.status)).toEqual(["candidates"]);
+    }
+    const invalid = [
+      await get("/v1/forward", "branch"),
+      await get("/v1/forward/batch", "branch"),
+      await post("branch"),
+    ];
+    expect(invalid.map((res) => res.status)).toEqual([400, 400, 400]);
+  });
+});
+
 describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
   it("商号が同じ閉鎖した法人を、閉鎖日と承継先つきで候補の先頭に返し、matched にしない", async () => {
     const answer = await forward({ name: "旧クエリア株式会社", address: "東京都千代田区" });

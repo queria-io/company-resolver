@@ -14,7 +14,7 @@ import {
 } from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
 import { CsvError, csvLine, parseCsv } from "./csv";
-import { type Answer, forwardMany, loadCities } from "./forward";
+import { type AddressKind, type Answer, forwardMany, loadCities } from "./forward";
 import { type Company, reverse } from "./reverse";
 
 /** 1 回のジョブの行数の上限 */
@@ -66,6 +66,8 @@ export type Job = {
   header: string[];
   name_column: string;
   address_column: string | null;
+  /** 住所の種類。すべての行に効く。未指定なら無い */
+  address_kind?: AddressKind;
 };
 
 /** 結果の CSV で、入力の列の後ろに追加する列 */
@@ -149,6 +151,7 @@ export type CreateOptions = {
   encoding: string;
   nameColumn: string;
   addressColumn?: string;
+  addressKind?: AddressKind;
   limit?: () => Promise<boolean>;
   /** 正引きの索引のバージョン (応答の source.version) */
   version?: string | null;
@@ -176,7 +179,15 @@ export const createJob = async (
 const readJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
-  { encoding, nameColumn, addressColumn, limit, version = null, revision }: CreateOptions,
+  {
+    encoding,
+    nameColumn,
+    addressColumn,
+    addressKind,
+    limit,
+    version = null,
+    revision,
+  }: CreateOptions,
 ): Promise<Job | JobError> => {
   const invalid = (error: string): JobError => ({ error, status: 400 });
   const id = crypto.randomUUID();
@@ -228,6 +239,7 @@ const readJob = async (
     header,
     name_column: nameColumn,
     address_column: address,
+    address_kind: addressKind,
   };
   // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
@@ -519,7 +531,9 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
       name !== "" &&
       Array.from(name).length <= MAX_NAME_LENGTH &&
       Array.from(address).length <= MAX_ADDRESS_LENGTH;
-    return ok ? { name, address: address || undefined, limit: 1 } : null;
+    return ok
+      ? { name, address: address || undefined, address_kind: job.address_kind, limit: 1 }
+      : null;
   });
   const log: AssetLog = { reads: 0, bytes: 0 };
   const read = await database(files, log, manifest);
