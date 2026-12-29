@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "cf dev",
     "self-host": "cf deploy --mode self-host",
-    "mirror": "uvx --from 'fdl-cli[s3]>=0.45.1' fdl mirror https://data.queria.io/datasets/queria/company_resolver/ s3://${R2_BUCKET:-company-resolver-data}/datasets/queria/company_resolver/",
+    "mirror": "sh scripts/mirror.sh",
     "build": "pnpm build:data",
     "build:data": "sdb build",
     "deploy": "pnpm build && cf deploy",
@@ -19,10 +19,10 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl": "^0.33.1",
+    "@queria-io/fdl": "^0.35.0",
     "hono": "^4.13.14",
     "hyparquet": "^1.32.0",
-    "static-db-builder": "0.19.0",
+    "static-db-builder": "0.21.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
