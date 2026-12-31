@@ -21,7 +21,7 @@ export const TABLES = ["reverse.securities"] as const;
 export type Table = (typeof TABLES)[number];
 
 /** store の中のキーと、分かればファイルの大きさ (手元の目録はキーだけを書く) */
-export type FileRef = Omit<DataFile, "rows" | "bytes"> & { bytes?: number };
+export type FileRef = Omit<DataFile, "rows" | "bytes"> & { rows?: number; bytes?: number };
 /** store は置き場。tables のキーは store からのパス */
 export type Index = { version: string; store: Store; tables: Record<Table, FileRef[]> };
 

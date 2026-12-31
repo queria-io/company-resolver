@@ -39,7 +39,7 @@ export const securities = async (
     files.map(async (ref) => {
       const bytes = ref.bytes ?? (await sizeOf(index, ref.key, options.onRead));
       if (bytes === null) throw new Error(`not found: ${ref.key}`);
-      const file = await openParquet(index.store, { ...ref, rows: 0, bytes }, options);
+      const file = await openParquet(index.store, { ...ref, rows: ref.rows ?? 0, bytes }, options);
       return readWhere<Row>(file, "code", code, ["country", "id", "name", "exchange"]);
     }),
   );
