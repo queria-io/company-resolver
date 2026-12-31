@@ -6,7 +6,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "@queria-io/fdl-files";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
@@ -70,7 +70,7 @@ export const loadIndex = async (
   }
   let followed = mains.get(source);
   if (!followed) {
-    followed = follow(at(source), (v) => fromVersion(at, source, v));
+    followed = follow(at(source), (v) => fromVersion(at, source, v), "latest", TABLES);
     mains.set(source, followed);
   }
   return (await followed(waitUntil)).value;
