@@ -1,9 +1,7 @@
 import { join } from "node:path";
 import "tsx/esm";
 import { buildProject, describeSource } from "static-db-builder/build";
-import { fdlSource } from "@queria-io/fdl-files/sdb";
-
-const fdl = fdlSource(describeSource);
+import { fdl } from "static-db-builder/source/fdl";
 
 const { default: settings } = await import("../sdb.config.ts");
 const { withCompanies } = await import("./company-source.ts");

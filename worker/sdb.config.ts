@@ -1,15 +1,13 @@
-import { fdlSource } from "@queria-io/fdl-files/sdb";
-import { describeSource } from "static-db-builder/build";
 import { httpPublished, type Config } from "static-db-builder/config";
 import { all, exact, inverted } from "static-db-builder/engine/parquet";
 import { r2 } from "static-db-builder/host/r2";
 import { workersAssets } from "static-db-builder/host/workers-assets";
+import { fdl } from "static-db-builder/source/fdl";
 
 import { searchCheck } from "./scripts/check-search.ts";
 import { withCompanies } from "./scripts/company-source.ts";
 import { nameSearch } from "./src/name-search.ts";
 
-const fdl = fdlSource(describeSource);
 const assets = workersAssets({ directory: "./public/data" });
 // SDB_HOST=r2 では R2 に置く索引を作る。Worker と別に sdb deploy で更新する
 const stored = process.env.SDB_HOST === "r2";
