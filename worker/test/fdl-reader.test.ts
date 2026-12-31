@@ -2,7 +2,7 @@
 // The old fixture has only the delete Parquet. The new one has only the Puffin vector.
 import { expect, it } from "vitest";
 import objects from "./fdl-objects.json";
-import { type Store } from "@queria-io/fdl-files";
+import { type Store } from "../src/snapshot";
 import { loadIndex } from "../src/source";
 import { securities } from "../src/securities";
 it.each(["old", "new"] as const)(

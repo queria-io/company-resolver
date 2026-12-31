@@ -136,7 +136,7 @@ stg の Worker は、静的アセットの代わりに R2 のバケット `compa
 
 ### 証券コード（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の公開目録と、必要に応じて同じコミットの Iceberg から `reverse.securities` の Parquet を引き、fdl-files の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の公開目録と、必要に応じて同じコミットの Iceberg から `reverse.securities` の Parquet を引き、Hyparquet で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 
@@ -183,6 +183,8 @@ stg の Worker は、`pnpm index:stg` で索引を置いてからデプロイす
 
 ## FDL のミラーを更新するとき
 
-ファイル読み取り用の `@queria-io/fdl-files` は Git のコミットに固定しています。初回の `pnpm install` はビルドスクリプトを有効にして実行してください。正引き・逆引きの索引は SDB の `source/fdl` が FDL SDK 0.37.0 でコミットを確定し、DuckDB で同じコミットの Iceberg カタログを読みます。
+ミラーには `fdl mirror` が使える FDL CLI を PATH に入れてください。旧ミラーがある場合は別の場所に退避し、初回は空のフォルダに取得します。`.fdl-mirror/` はローカル専用で、R2 に同期しません。
 
-旧目録のファイル一覧と、同じコミットの Iceberg から一覧を取得する新形式に対応しています。新形式のミラーには Parquet に加えて表の REST 応答、Avro、削除行がある場合は Puffin が必要です。既存のミラーは付属のスクリプトで更新してください。ミラーが取得するのは実行時点の最新版です。単一の保存先で同時に複数の更新を実行しないでください。
+正引き・逆引きの索引は SDB の `source/fdl` が FDL SDK 0.37.0 でコミットを確定し、DuckDB で同じコミットの Iceberg カタログを読みます。
+
+旧目録のファイル一覧と、同じコミットの Iceberg から一覧を取得する新形式に対応しています。新形式のミラーには Parquet に加えて表の REST 応答、Avro、削除行がある場合は Puffin が必要です。初回の取得後は付属のスクリプトで差分を取得できます。ミラーが取得するのは実行時点の最新版です。単一の保存先で同時に複数の更新を実行しないでください。

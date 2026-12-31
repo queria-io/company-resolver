@@ -6,7 +6,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl-files";
+} from "./snapshot";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;

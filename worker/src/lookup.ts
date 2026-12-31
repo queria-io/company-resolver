@@ -1,5 +1,5 @@
 // 証券コードの表の置き場と、証券コードから会社を引く処理。/v1/securities が使う
-import { cacheApiFooterCache, httpStore, r2Store } from "@queria-io/fdl-files";
+import { cacheApiFooterCache, httpStore, r2Store } from "./snapshot";
 
 import { type Country, type Security, securities } from "./securities";
 import { loadIndex, type StoreAt } from "./source";

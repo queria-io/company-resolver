@@ -1,5 +1,5 @@
 // 証券コード (日本) とティッカー (米国) から、その国の会社の ID を引く。索引は models/reverse/mart/securities.sql
-import { type OpenOptions, openParquet, readWhere } from "@queria-io/fdl-files";
+import { type OpenOptions, openParquet, readWhere } from "./snapshot";
 
 import { type Index, sizeOf } from "./source";
 

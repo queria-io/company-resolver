@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { r2Store } from "@queria-io/fdl-files";
+import { r2Store } from "../src/snapshot";
 
 import { loadIndex, type StoreAt } from "../src/source";
 
