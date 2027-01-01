@@ -57,7 +57,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 キューと結果は実行ごとに分ける。旧世代の遅延・再配信や DLQ からの処理は新しい結果に含めない。版の変更が続く場合の無限ループを防ぐため、自動再実行は最大 3 回。さらに変更があると restart_required で停止し、結果取得は 409 (job_restart_required) になる。この場合だけ、版が安定してから元の CSV 全体と同じオプションで新しいジョブを作成する。
 
-エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`not_found`（404、無いパスも）・`method_not_allowed`（405）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`（429）・`internal`（500）。メッセージは英語。
+エラーは `{"error": {"code": "...", "message": "..."}}` で返す。`code` は `invalid_request`（400）・`invalid_key`・`key_expired`（401）・`key_suspended`・`origin_not_allowed`・`api_not_allowed`・`pro_required`（403）・`not_found`（404、無いパスも）・`method_not_allowed`（405）・`job_running`・`job_restart_required`（409）・`payload_too_large`（413）・`rate_limited`・`quota_exceeded`（429）・`internal`（500）。メッセージは英語。
 
 仕様書は `/openapi.json`、人が読む形は `/docs`（`/` は `/docs` へ転送する）。中身は `src/openapi.ts` に書き、`test/api.test.ts` が経路と仕様書のパスがそろっていることを確認する。
 
@@ -136,7 +136,7 @@ stg の Worker は、静的アセットの代わりに R2 のバケット `compa
 
 ### 証券コード（data.queria.io）
 
-Worker は DuckLake のカタログを読まず、FDL の最新のバージョンの目録から `reverse.securities` の Parquet を引き、fdl-js の `readWhere` で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
+Worker は DuckLake のカタログを読まず、FDL の公開目録と、必要に応じて同じコミットの Iceberg から `reverse.securities` の Parquet を引き、Hyparquet で直接読む（`src/source.ts`・`src/securities.ts`・`src/lookup.ts`）。読み先は `cloudflare.config.ts` の `DATA_URL` と `DATA_SOURCE`（`datasets/queria/company_resolver/`）。data-gateway へのサービスバインディング（`GATEWAY`、entrypoint は `Internal`）で読む。この入口は同じ Cloudflare アカウントの Worker 用で、トークンなしで公開データを読める。フッターは拠点のキャッシュ（Cache API）に置くので、同じ拠点で 2 回目に読むときは行グループの 1 回だけになる。workers.dev では Cache API が効かないので、毎回フッターも読む。
 
 ## コマンド
 
@@ -181,3 +181,10 @@ pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs-stg --rul
 
 stg の Worker は、`pnpm index:stg` で索引を置いてからデプロイする。
 
+## FDL のミラーを更新するとき
+
+ミラーには `fdl mirror` が使える FDL CLI を PATH に入れてください。旧ミラーがある場合は別の場所に退避し、初回は空のフォルダに取得します。`.fdl-mirror/` はローカル専用で、R2 に同期しません。
+
+正引き・逆引きの索引は SDB の `source/fdl` が FDL SDK 0.37.0 でコミットを確定し、DuckDB で同じコミットの Iceberg カタログを読みます。
+
+旧目録のファイル一覧と、同じコミットの Iceberg から一覧を取得する新形式に対応しています。新形式のミラーには Parquet に加えて表の REST 応答、Avro、削除行がある場合は Puffin が必要です。初回の取得後は付属のスクリプトで差分を取得できます。ミラーが取得するのは実行時点の最新版です。単一の保存先で同時に複数の更新を実行しないでください。

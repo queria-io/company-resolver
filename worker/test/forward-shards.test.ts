@@ -2,7 +2,7 @@ import { search } from "../src/sdb.generated.ts";
 import { hash, open, plan, verifyLayout } from "static-db-builder/engine/parquet/internals";
 import { expect, it } from "vitest";
 import { createClient } from "static-db-builder/client";
-import { compressors } from "@queria-io/fdl";
+import { compressors } from "../src/snapshot";
 import { parquetReadObjects } from "hyparquet";
 import type { Row } from "../src/forward";
 

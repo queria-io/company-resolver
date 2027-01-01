@@ -6,7 +6,7 @@ import {
   type Store,
   tableFiles,
   type Version,
-} from "@queria-io/fdl";
+} from "./snapshot";
 
 /** プレフィックスの下を読む Store。本番は data.queria.io (httpStore)、テストは手元の R2 (r2Store) */
 export type StoreAt = (prefix: string) => Store;
@@ -21,7 +21,7 @@ export const TABLES = ["reverse.securities"] as const;
 export type Table = (typeof TABLES)[number];
 
 /** store の中のキーと、分かればファイルの大きさ (手元の目録はキーだけを書く) */
-export type FileRef = Omit<DataFile, "rows" | "bytes"> & { bytes?: number };
+export type FileRef = Omit<DataFile, "rows" | "bytes"> & { rows?: number; bytes?: number };
 /** store は置き場。tables のキーは store からのパス */
 export type Index = { version: string; store: Store; tables: Record<Table, FileRef[]> };
 
@@ -70,7 +70,7 @@ export const loadIndex = async (
   }
   let followed = mains.get(source);
   if (!followed) {
-    followed = follow(at(source), (v) => fromVersion(at, source, v));
+    followed = follow(at(source), (v) => fromVersion(at, source, v), "latest", TABLES);
     mains.set(source, followed);
   }
   return (await followed(waitUntil)).value;
