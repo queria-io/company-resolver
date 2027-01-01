@@ -283,6 +283,11 @@ const JOB_ERROR_CODE = {
   429: "rate_limited",
 } as const;
 
+app.use("/v1/jobs/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
+
 app.post("/v1/jobs", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, [
     "encoding",
