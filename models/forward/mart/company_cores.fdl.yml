@@ -1,4 +1,5 @@
-$schema: https://tabledoc.queria.io/schemas/table/v1.json
+$schema: https://fdl.queria.io/schemas/table/v1.json
+table: forward.company_cores
 title:
   ja: 法人の商号の本体
   en: Corporation core names
