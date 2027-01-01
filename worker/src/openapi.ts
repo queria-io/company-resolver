@@ -521,7 +521,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。legal_entity_status・close_date・successor_legal_entity_number は候補の 1 位の法人の状態 (active か closed)・閉鎖日・承継先。出典はヘッダの X-Attribution (URL エンコード、複数は「 / 」で区切る)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
+          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number の15列を追加し、さらに status・same_name_count を除く13列に candidate_ を付けて同じ順で追加した CSV (UTF-8、BOM 付き)。matched の行だけに確定した法人情報を入れる。ambiguous・candidates では先頭候補の情報を candidate_legal_entity_number などの候補列だけに入れる。not_found・invalid・error の行は両方とも空欄。変更前のジョブは従来の15列を返すため、転記には必ず status が matched の行だけを使う。invoice_status は /v1/reverse の invoice.status と同じ。legal_entity_status・close_date・successor_legal_entity_number は法人の状態 (active か closed)・閉鎖日・承継先。出典はヘッダの X-Attribution (URL エンコード、複数は「 / 」で区切る)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {

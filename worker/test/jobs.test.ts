@@ -53,6 +53,10 @@ const consume = async (queue: string, body: JobMessage) => {
 const status = async (id: string) =>
   (await (await app.request(`/v1/jobs/${id}`, {}, env)).json()) as JobStatus;
 
+const candidateColumns =
+  "candidate_legal_entity_number,candidate_resolved_name,candidate_postal_code,candidate_prefecture,candidate_city,candidate_street_number,candidate_local_government_code,candidate_name_evidence,candidate_invoice_registration_number,candidate_invoice_status,candidate_legal_entity_status,candidate_close_date,candidate_successor_legal_entity_number";
+const emptyCandidates = ",".repeat(13);
+
 describe("/v1/jobs", () => {
   it.each([{ version: "older" }, { revision: "older" }, { revision: undefined }])(
     "版か revision が変われば途中結果を破棄し、同じ ID で全行を再実行する %j",
@@ -96,7 +100,15 @@ describe("/v1/jobs", () => {
       const lines = text.trimEnd().split("\r\n").slice(1);
       expect(lines).toHaveLength(CHUNK_ROWS + 1);
       for (const [index, line] of lines.entries())
-        expect(line).toContain(`株式会社クエリア,${index},1000000000001,ambiguous,3`);
+        expect(line.split(",").slice(0, 18)).toEqual([
+          "株式会社クエリア",
+          String(index),
+          "",
+          "ambiguous",
+          "3",
+          ...Array(12).fill(""),
+          "1000000000001",
+        ]);
     },
   );
 
@@ -187,13 +199,77 @@ describe("/v1/jobs", () => {
     expect(res.headers.get("X-Reverse-Data-Version")).toBe(LOCAL);
     const text = await res.text();
     expect(text.split("\r\n")).toEqual([
-      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status,legal_entity_status,close_date,successor_legal_entity_number",
+      "﻿id,name,address,legal_entity_number,status,same_name_count,resolved_name,postal_code,prefecture,city,street_number,local_government_code,name_evidence,invoice_registration_number,invoice_status,legal_entity_status,close_date,successor_legal_entity_number," +
+        candidateColumns,
       // 郵便番号・丁目番地等・インボイスは候補の 1 位を逆引きした値
-      "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered,active,,",
-      "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired,active,,",
-      "3,,,,invalid,,,,,,,,,,,,,",
+      "1,株式会社クエリア,東京都千代田区,1000000000001,matched,1,株式会社クエリア,1000001,東京都,千代田区,1-1,131016,exact,T1000000000001,registered,active,," +
+        emptyCandidates,
+      "2,クエリア商事株式会社,,1000000000004,matched,1,クエリア商事株式会社,1000001,東京都,千代田区,1-1,131016,exact,T1000000000004,expired,active,," +
+        emptyCandidates,
+      "3,,,,invalid,,,,,,,,,,,,," + emptyCandidates,
       "",
     ]);
+  });
+
+  it("同名・閉鎖の候補を確定欄に入れず、未検出の行では両方を空にする", async () => {
+    const { id } = await run(
+      "name,address\n株式会社クエリア,\n旧クエリア株式会社,東京都千代田区\n存在しない名前,\n",
+    );
+    const text = await (await app.request(`/v1/jobs/${id}/result`, {}, env)).text();
+    const rows = text
+      .trimEnd()
+      .split("\r\n")
+      .slice(1)
+      .map((line) => line.split(",").slice(2));
+    for (const row of rows) {
+      expect(row).toHaveLength(28);
+      expect([row[0], ...row.slice(3, 15)]).toEqual(Array(13).fill(""));
+    }
+    expect(rows[0].slice(1, 3)).toEqual(["ambiguous", "3"]);
+    expect(rows[0].slice(15)).toEqual([
+      "1000000000001",
+      "株式会社クエリア",
+      "1000001",
+      "東京都",
+      "千代田区",
+      "1-1",
+      "131016",
+      "exact",
+      "T1000000000001",
+      "registered",
+      "active",
+      "",
+      "",
+    ]);
+    expect(rows[1].slice(1, 3)).toEqual(["candidates", "0"]);
+    expect(rows[1][15]).toBe("1000000000009");
+    expect(rows[1].slice(-3)).toEqual(["closed", "2023-01-01", "1000000000001"]);
+    expect(rows[2].slice(1, 3)).toEqual(["not_found", ""]);
+    expect(rows[2].slice(15)).toEqual(Array(13).fill(""));
+  });
+
+  it("入力と結果の列名が重なる場合も入力を残し、末尾に今回の結果を追加する", async () => {
+    const { id } = await run("name,legal_entity_number,status\n株式会社クエリア,old,matched\n");
+    const text = await (await app.request(`/v1/jobs/${id}/result`, {}, env)).text();
+    const row = text.split("\r\n")[1].split(",");
+    expect(row).toHaveLength(31);
+    expect(row.slice(0, 5)).toEqual(["株式会社クエリア", "old", "matched", "", "ambiguous"]);
+    expect(row[18]).toBe("1000000000001");
+  });
+
+  it("変更前に受け付けたジョブは処理中でも見出しと結果を元の15列で返す", async () => {
+    const job = (await (await post("name\n株式会社クエリア\n\n")).json()) as JobStatus;
+    const stored = await loadJob(env, job.id);
+    if (!stored) throw new Error("missing job");
+    delete stored.separate_candidates;
+    await env.JOBS.put(`jobs/${job.id}/job.json`, JSON.stringify(stored));
+    await processAll(job);
+    const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
+    const lines = text.trimEnd().split("\r\n");
+    expect(lines.map((line) => line.split(",").length)).toEqual([16, 16, 16]);
+    expect(lines[0]).not.toContain("candidate_");
+    expect(lines[1]).toContain(",1000000000001,ambiguous,3,");
+    expect(lines[2]).toContain(",,invalid,");
   });
 
   it("列の名前を name_column・address_column で選べ、Shift_JIS も読む", async () => {
@@ -221,7 +297,9 @@ describe("/v1/jobs", () => {
     const job = (await res.json()) as JobStatus;
     await processAll(job);
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text).toContain("1000000000025,candidates");
+    const row = text.split("\r\n")[1].split(",");
+    expect(row.slice(2, 4)).toEqual(["", "candidates"]);
+    expect(row[17]).toBe("1000000000025");
     expect((await post(csv, "?address_kind=branch")).status).toBe(400);
   });
 
@@ -278,7 +356,7 @@ describe("/v1/jobs", () => {
     expect(result.explicitAcks).toEqual(["m1"]);
     expect((await status(job.id)).status).toBe("done");
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,,");
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,," + emptyCandidates);
   });
 
   it("見出しに名前の列が無い・行が無いなどは 400、無いジョブは 404", async () => {
@@ -323,7 +401,7 @@ describe("/v1/jobs", () => {
     await failMessage(env, { kind: "segment", id: job.id, segment: 0 });
     expect((await status(job.id)).status).toBe("done");
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,,,,,,,,", ""]);
+    expect(text.split("\r\n").slice(1)).toEqual([",,error,,,,,,,,,,,,," + emptyCandidates, ""]);
   });
 
   it("入力が無いチャンクは失敗にし、dead letter のキューで error を置く", async () => {
@@ -335,7 +413,7 @@ describe("/v1/jobs", () => {
     await expect(processChunk(env, { id: job.id, segment: 0, chunk: 0 })).rejects.toThrow();
     await failMessage(env, { kind: "chunk", id: job.id, segment: 0, chunk: 0 });
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
-    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,,");
+    expect(text.split("\r\n")[1]).toBe("株式会社クエリア,,error,,,,,,,,,,,,," + emptyCandidates);
   });
 
   it("チャンクのメッセージを積んだあとのセグメントは、dead letter のキューで error にしない", async () => {
