@@ -1,4 +1,5 @@
-$schema: https://tabledoc.queria.io/schemas/table/v1.json
+$schema: https://fdl.queria.io/schemas/table/v1.json
+table: forward.autocomplete_top_candidates
 title:
   ja: 法人の多い接頭辞の候補
   en: Autocomplete candidates for high-volume prefixes

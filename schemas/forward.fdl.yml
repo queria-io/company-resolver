@@ -1,0 +1,5 @@
+$schema: https://fdl.queria.io/schemas/schema/v1.json
+schema: forward
+title:
+  ja: 正引き
+  en: Forward lookup

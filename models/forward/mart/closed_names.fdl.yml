@@ -1,4 +1,5 @@
-$schema: https://tabledoc.queria.io/schemas/table/v1.json
+$schema: https://fdl.queria.io/schemas/table/v1.json
+table: forward.closed_names
 title:
   ja: 商号が同じ閉鎖した法人
   en: Closed corporations by exact name
