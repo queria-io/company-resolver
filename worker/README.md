@@ -43,7 +43,7 @@ GET  /v1/jobs/{id}          # status（running / done / restart_required）・ro
 GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number を追加した CSV（UTF-8、BOM 付き）。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値
 ```
 
-結果の列は、1 件ずつの正引き（`limit=1`）の `status` と 1 位の候補。企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置く。[取得期限と削除](#csv-の取得期限と削除)を参照。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
+企業名が空の行と、企業名か住所が 200 文字を超える行は `status` が `invalid`、何度処理しても失敗した行は `error`。入力と結果は R2（`JOBS`）に置く。結果を取得できるのは作成から 7 日間で、R2 の削除時期は各オブジェクトの書き込み時刻によって異なる。CSV は 1,000 行か 4 MiB のどちらかに達するごとにセグメントに分割して R2 に置き、セグメントごとのメッセージをキュー（`JOB_QUEUE`）に積む。同じ Worker の `queue` が、セグメントを 20 行ずつのチャンクのメッセージに展開し、1 チャンクずつ正引きする。セグメントのチャンクがすべて終わると、結果のセグメントに連結する。3 回再試行しても失敗したメッセージは dead letter のキュー（`company-resolver-jobs-dlq`）に移り、その consumer がメッセージの行を `error` にして置く。dead letter のキューの処理は 60 秒おきに 100 回までやり直す（`src/jobs.ts`）。
 
 `/v1/*` は API キーを照合してから処理する（`src/api/keys.ts`）。キーは `Authorization: Bearer` で受け（`key` のクエリは Origin を登録したブラウザ用のキーだけ）、照合と回数の上限は queria.io の照合の Worker（`queria-api-keys`）を service binding（`KEYS`）で呼んで決める。無料のキーは 1 分 300 回・1 日 5 万回、Pro のキーは 1 分 3,000 回。キーが無いか無効なときは 401、止めたキーと登録していない Origin は 403、上限を超えると 429 で、どれも索引を読む前に返す。`POST /v1/jobs` は Pro のキーだけが使え、ほかのキーは 403（`pro_required`）。`KEYS` が無いとき（セルフホスト・`pnpm dev`）は照合せず、`POST /v1/jobs` も通す。試験はすべての呼び出しを Pro のキーとして通す（`vitest.config.ts`）。`BATCH_LIMITER` と `JOB_LIMITER` は上の上限とは別に IP ごとに数える（`cloudflare.config.ts` の `BATCH_LIMITER`・`JOB_LIMITER`）。
 
@@ -53,7 +53,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 未定義のクエリパラメータや JSON のキー（`queries` の各要素も含む）を指定すると、400（`invalid_request`）を返します。ブラウザ用の `key` は各 API で、入力セッションの `session` は `GET /v1/autocomplete` で使えます。
 
-照合中に同梱の入力データのバージョンか索引の revision が変わると、保存済みの入力を使い、同じジョブ ID で全行を最初から照合し直す。CSV の再送は不要。再実行中は running のまま processed_rows が 0 に戻ることがある。取得期限は最初の受付から 7 日間で変わらない。完了済みのジョブは作り直さない。
+照合中に同梱の入力データのバージョンか索引の revision が変わると、保存済みの入力を使い、同じジョブ ID で全行を最初から照合し直す。CSV の再送は不要。再実行中は running のまま processed_rows が 0 に戻ることがある。[取得期限](#csv-の取得期限と削除)は最初の受付から 7 日間で変わらない。完了済みのジョブは作り直さない。
 
 キューと結果は実行ごとに分ける。旧世代の遅延・再配信や DLQ からの処理は新しい結果に含めない。版の変更が続く場合の無限ループを防ぐため、自動再実行は最大 3 回。さらに変更があると restart_required で停止し、結果取得は 409 (job_restart_required) になる。この場合だけ、版が安定してから元の CSV 全体と同じオプションで新しいジョブを作成する。
 
