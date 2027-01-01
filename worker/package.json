@@ -19,10 +19,12 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl": "^0.35.0",
+    "@queria-io/fdl": "0.37.0",
+    "fzstd": "0.1.1",
     "hono": "^4.13.14",
-    "hyparquet": "^1.32.0",
-    "static-db-builder": "0.21.0",
+    "hyparquet": "1.35.4",
+    "icebird": "0.10.10",
+    "static-db-builder": "0.27.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -39,5 +41,10 @@
     "vite": "^8.4.6",
     "vitest": "^4.1.0"
   },
-  "packageManager": "pnpm@10.17.1"
+  "packageManager": "pnpm@10.17.1",
+  "pnpm": {
+    "patchedDependencies": {
+      "hyparquet-compressors@1.1.6": "patches/hyparquet-compressors@1.1.6.patch"
+    }
+  }
 }
