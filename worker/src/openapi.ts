@@ -216,7 +216,7 @@ const schemas = {
       registration_date: nstr("登録年月日 (YYYY-MM-DD)"),
       expire_date: nstr("失効年月日"),
       disposal_date: nstr("取消年月日"),
-      as_of: nstr("国税庁の配布ファイルの作成日"),
+      as_of: nstr("取り込んだ国税庁データの基準日"),
     },
   },
   Company: {
@@ -258,7 +258,8 @@ const schemas = {
       },
       invoice: {
         oneOf: [ref("Invoice"), { type: "null" }],
-        description: "適格請求書発行事業者の登録。登録したことのない法人は null",
+        description:
+          "適格請求書発行事業者の登録。法人番号に対応する情報がない場合は null。未登録や失効を意味しません",
       },
       source: ref("Source"),
     },
