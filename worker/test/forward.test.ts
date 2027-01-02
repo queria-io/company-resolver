@@ -1119,3 +1119,44 @@ describe("/v1/forward/batch", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("法人格を含む事業所名 (site_owner)", () => {
+  it("本店と市区町村が違う支店名でも、最長一致の法人を確認用に返す", async () => {
+    const answer = await forward({
+      name: "茨城県交通サービス㈱　土浦支店",
+      address: "茨城県土浦市",
+      address_kind: "site",
+      limit: "1",
+    });
+    expect(answer.status).toBe("candidates");
+    expect(answer.results).toHaveLength(1);
+    expect(answer.results[0]).toMatchObject({
+      legal_entity_number: "1000000000016",
+      evidence: { name: "parent", legal_form: "exact", city: "mismatch" },
+    });
+  });
+
+  it("本店の市区町村と一致しても確定せず、同名法人を残す", async () => {
+    const answer = await forward({ name: "株式会社見本運輸府中営業所", address: "東京都府中市" });
+    expect(answer.status).toBe("candidates");
+    expect(
+      answer.results.filter((p) => p.evidence.name === "parent").map((p) => p.legal_entity_number),
+    ).toEqual(["1000000000024", "1000000000023"]);
+  });
+
+  it("後株の前までを商号とし、短い別法人に寄せない", async () => {
+    const answer = await forward({ name: "茨城県交通東日本株式会社水戸支店" });
+    expect(answer.results.map((r) => r.evidence.name)).not.toContain("parent");
+  });
+
+  it("旧商号だけが同じ法人格のときや、事業所名と判断できないときは寄せない", async () => {
+    for (const name of [
+      "茨城県交通サービス有限会社水戸支店",
+      "株式会社茨城県交通サービス水戸支店協会",
+      "合同会社茨城県交通水戸営業所",
+    ]) {
+      const answer = await forward({ name });
+      expect(answer.results.map((r) => r.evidence.name)).not.toContain("parent");
+    }
+  });
+});

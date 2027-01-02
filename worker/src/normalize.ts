@@ -143,6 +143,12 @@ export const normalizeAddress = (address: string): string =>
 export const legalForm = (name: string): string | null =>
   LEGAL_FORMS.find(([full, short]) => name.includes(full) || name.includes(short))?.[0] ?? null;
 
+/** 法人格が 1 つだけなら、その直前までの商号を返す。前株などは空文字。 */
+export const beforeLegalForm = (name: string): string | null => {
+  const [form, next] = name.matchAll(LEGAL_FORM_PATTERN);
+  return form && !next ? coreName(name.slice(0, form.index)) : null;
+};
+
 const largeKana = (s: string): string =>
   Array.from(s, (c) => {
     const i = SMALL_KANA.indexOf(c);

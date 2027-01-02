@@ -7,6 +7,7 @@ import { toDate } from "./reverse";
 import {
   inputCore,
   organizationForm,
+  beforeLegalForm,
   legalForm,
   levenshtein,
   nfkc,
@@ -46,6 +47,7 @@ export const RULES = [
   "score",
   "same_name_candidates",
   "prefix_owner",
+  "site_owner",
   "former_name",
   "town_match",
   "closed_company",
@@ -220,14 +222,14 @@ type Owner = { company: Row[] | null; parent: Parent };
  */
 const ownerOf = async (
   core: string,
-  bodies: PublicBodies,
+  parent: Parent,
   byName: (prefix: string) => Promise<Row[]>,
+  tailLength = 1,
 ): Promise<Owner | null> => {
-  const parent = parentsOf(core, bodies);
   const chars = Array.from(core);
   const lengths: number[] = [];
   for (
-    let n = Math.min(chars.length - 1, MAX_OWNER_PREFIX);
+    let n = Math.min(chars.length - tailLength, MAX_OWNER_PREFIX);
     n > parent.length && n >= MIN_OWNER_PREFIX;
     n--
   )
@@ -244,6 +246,28 @@ const ownerOf = async (
     if (rows) return { company: firstPerCompany(rows.sort(keptFirst), (p) => p), parent };
   }
   return parent.bodies.length > 0 ? { company: null, parent } : null;
+};
+
+/** 法人格を含む支店名では、機関に寄せず、法人格が同じ現在の商号だけを候補にする。
+ * 長く一致する別会社を飛ばして短い商号に寄せないよう、最長一致を調べてから絞る。 */
+const inputOwner = async (read: Client, q: Query): Promise<Owner | null> => {
+  const lookup = (key: string) => byName(read, q, key);
+  if (q.lf === null) {
+    if (!q.on("prefix_owner")) return null;
+    return ownerOf(q.core, parentsOf(q.core, await loadPublicBodies(read)), lookup);
+  }
+  if (!q.on("site_owner")) return null;
+  const suffix = /(?:支店|支社|営業所|事業所|出張所|工場)$/u.exec(q.name.trimEnd());
+  if (!suffix) return null;
+  const head = beforeLegalForm(q.name);
+  if (head === null) return null;
+  const parent = { bodies: [], length: 0 };
+  // 後株などは法人格の位置で区切れる。前株などは事業所の種別を除き、最長一致を調べる。
+  const owners = head
+    ? await lookup(head)
+    : (await ownerOf(q.core, parent, lookup, suffix[0].length))?.company;
+  const company = owners?.filter((p) => !p.former && p.legal_form === q.lf);
+  return company?.length ? { company, parent } : null;
 };
 
 export type Ranked = { p: Row; ed: number; cityOk: boolean; label?: string };
@@ -869,14 +893,9 @@ export const forwardMany = async (
       answers.push(found);
       continue;
     }
-    const usesOwner = q.on("prefix_owner") && q.lf === null && rows[i].length === 0;
     const [candidates, owner] = await Promise.all([
       byText(read, q),
-      usesOwner
-        ? loadPublicBodies(read).then((bodies) =>
-            ownerOf(q.core, bodies, (key) => byName(read, q, key)),
-          )
-        : null,
+      rows[i].length === 0 && closed.length === 0 ? inputOwner(read, q) : null,
     ]);
     const answer = review(answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner));
     note?.(kind("text", answer.status));
