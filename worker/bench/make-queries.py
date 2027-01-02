@@ -20,6 +20,14 @@ MACROS = jinja2.Template((Path(__file__).resolve().parents[2] / "macros" / "norm
 
 def load_queries(con: duckdb.DuckDBPyConnection, edinet: str) -> None:
     raw = con.read_parquet(edinet).to_arrow_table()
+    # 公開表と従来の評価用 Parquet のどちらでも同じ列を使う。両方ある入力は曖昧。
+    columns = {"legal_entity_number", "corporate_number"}.intersection(raw.column_names)
+    if len(columns) != 1:
+        raise ValueError("Expected exactly one company number column")
+    if "legal_entity_number" in columns:
+        raw = raw.rename_columns([
+            "corporate_number" if col == "legal_entity_number" else col for col in raw.column_names
+        ])
     i = raw.schema.get_field_index("filer_name")
     con.register("edinet_raw", raw.set_column(i, "filer_name", pc.utf8_normalize(raw["filer_name"], "NFKC")))
     # typo_name: 法人格を「(株)」などに略し、商号の本体から 1 文字を消す（位置は法人番号を商号の文字数で割った余り）

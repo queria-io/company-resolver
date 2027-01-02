@@ -14,12 +14,12 @@
     "index:stg": "SDB_HOST=r2 sdb deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "oxlint && oxfmt --check .",
+    "check": "node scripts/check-log-privacy.mjs && oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt ."
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.3",
-    "@queria-io/fdl": "0.37.0",
+    "@queria-io/fdl": "0.42.0",
     "fzstd": "0.1.1",
     "hono": "^4.13.14",
     "hyparquet": "1.35.4",

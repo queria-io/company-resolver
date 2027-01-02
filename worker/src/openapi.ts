@@ -222,7 +222,7 @@ const schemas = {
       registration_date: nstr("登録年月日 (YYYY-MM-DD)"),
       expire_date: nstr("失効年月日"),
       disposal_date: nstr("取消年月日"),
-      as_of: nstr("国税庁の配布ファイルの作成日"),
+      as_of: nstr("取り込んだ国税庁データの基準日"),
     },
   },
   Company: {
@@ -264,7 +264,8 @@ const schemas = {
       },
       invoice: {
         oneOf: [ref("Invoice"), { type: "null" }],
-        description: "適格請求書発行事業者の登録。登録したことのない法人は null",
+        description:
+          "適格請求書発行事業者の登録。法人番号に対応する情報がない場合は null。未登録や失効を意味しません",
       },
       source: ref("Source"),
     },
@@ -481,6 +482,8 @@ export const openapi = {
     "/v1/jobs": {
       post: {
         summary: "大きな CSV (10 万行・50 MB まで) を非同期に照合するジョブを作る",
+        description:
+          "企業名と住所にはそれぞれ異なる空でない列名を使います。照合に使う列名が重複する場合や、データ行の列数が見出しより多い場合は 400 を返します。末尾の列が足りない場合は空欄で補います。",
         parameters: [
           query("name_column", { type: "string", default: "name" }, "企業名の列"),
           query(
@@ -527,7 +530,7 @@ export const openapi = {
       get: {
         summary: "ジョブの結果の CSV",
         description:
-          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number を追加した CSV (UTF-8、BOM 付き)。postal_code・street_number・invoice_* は候補の 1 位の法人を逆引きした値で、invoice_status は /v1/reverse の invoice.status と同じ。legal_entity_status・close_date・successor_legal_entity_number は候補の 1 位の法人の状態 (active か closed)・閉鎖日・承継先。出典はヘッダの X-Attribution (URL エンコード、複数は「 / 」で区切る)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
+          "入力の列の後ろに legal_entity_number・status・same_name_count・resolved_name・postal_code・prefecture・city・street_number・local_government_code・name_evidence・invoice_registration_number・invoice_status・legal_entity_status・close_date・successor_legal_entity_number の15列を追加し、さらに status・same_name_count を除く13列に candidate_ を付けて同じ順で追加した CSV (UTF-8、BOM 付き)。matched の行だけに確定した法人情報を入れる。ambiguous・candidates では先頭候補の情報を candidate_legal_entity_number などの候補列だけに入れる。not_found・invalid・error の行は両方とも空欄。変更前のジョブは従来の15列を返すため、転記には必ず status が matched の行だけを使う。invoice_status は /v1/reverse の invoice.status と同じ。legal_entity_status・close_date・successor_legal_entity_number は法人の状態 (active か closed)・閉鎖日・承継先。出典はヘッダの X-Attribution (URL エンコード、複数は「 / 」で区切る)、索引のバージョンは X-Data-Version、逆引きした版は X-Reverse-Data-Version",
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: {
           200: {
