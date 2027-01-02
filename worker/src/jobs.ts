@@ -13,6 +13,7 @@ import {
   database,
 } from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
+import { expiresAt } from "./retention";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type AddressKind, type Answer, forwardMany, loadCities } from "./forward";
 import { type Company, reverse } from "./reverse";
@@ -35,8 +36,7 @@ export const SEGMENT_BYTES = 4 * 1024 * 1024;
 export const MAX_SEGMENTS = MAX_ROWS / SEGMENT_ROWS + Math.ceil(MAX_BODY_BYTES / SEGMENT_BYTES);
 /** 1 つのチャンクの行数。キューの 1 回の処理で正引きする数 (/v1/forward/batch の上限と同じ) */
 export const CHUNK_ROWS = 20;
-/** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す (worker/README.md のデプロイ) */
-export const RETENTION_DAYS = 7;
+export { RETENTION_DAYS } from "./retention";
 /** dead letter のキューの名前 (cloudflare.config.ts) */
 export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 /** name の文字数の上限 (/v1/forward と同じ) */
@@ -166,20 +166,33 @@ export type CreateOptions = {
 };
 
 /**
- * CSV を読み、SEGMENT_ROWS 行・SEGMENT_BYTES までのセグメントに分割して R2 に置き、キューに積む。誤りがあれば文言を返す (R2 に置いたセグメントは保持期間で消える)
+ * CSV を読み、SEGMENT_ROWS 行・SEGMENT_BYTES までのセグメントに分割して R2 に置き、キューに積む。受け付けなかった入力は今回の書き込み分だけ削除する
  */
 export const createJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
   options: CreateOptions,
 ): Promise<Job | JobError> => {
+  const written: string[] = [];
+  let accepted = false;
   try {
-    return await readJob(env, body, options);
+    const result = await readJob(env, body, options, written);
+    accepted = !("error" in result);
+    return result;
   } catch (e) {
     if (e instanceof CsvError) {
       return { error: e.message, status: e instanceof BodyTooLargeError ? 413 : 400 };
     }
     throw e;
+  } finally {
+    if (!accepted && written.length) {
+      // 最大 MAX_SEGMENTS + 1 件。書き込みの応答が失われたキーも削除対象に含める。
+      try {
+        await env.JOBS.delete(written);
+      } catch {
+        console.error("CSV job cleanup failed. Check the R2 lifecycle rules.");
+      }
+    }
   }
 };
 
@@ -195,6 +208,7 @@ const readJob = async (
     version = null,
     revision,
   }: CreateOptions,
+  written: string[],
 ): Promise<Job | JobError> => {
   const invalid = (error: string): JobError => ({ error, status: 400 });
   const id = crypto.randomUUID();
@@ -223,7 +237,9 @@ const readJob = async (
     if (segmentRows.length >= MAX_SEGMENTS) {
       throw new BodyTooLargeError(`The CSV is too large (at most ${MAX_SEGMENTS} segments)`);
     }
-    await env.JOBS.put(inputKey(id, segmentRows.length), JSON.stringify(segment));
+    const key = inputKey(id, segmentRows.length);
+    written.push(key);
+    await env.JOBS.put(key, JSON.stringify(segment));
     segmentRows.push(segment.length);
     segment = [];
     bytes = 0;
@@ -256,14 +272,10 @@ const readJob = async (
     address_column: address,
     address_kind: addressKind,
   };
-  // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
+  // キューの処理は job.json を読むので先に置く。
+  written.push(jobKey(id));
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
-  try {
-    await enqueueSegments(env, job);
-  } catch (e) {
-    await env.JOBS.delete(jobKey(id));
-    throw e;
-  }
+  await enqueueSegments(env, job);
   return job;
 };
 
@@ -281,8 +293,7 @@ async function readSnapshot(env: Pick<JobEnv, "JOBS">, id: string) {
   const object = await env.JOBS.get(jobKey(id));
   if (!object) return null;
   const job = (await object.json()) as Job;
-  const expired = Date.now() - Date.parse(job.created_at) > RETENTION_DAYS * 86_400_000;
-  return expired ? null : { job, etag: object.etag };
+  return Date.now() < expiresAt(job.created_at) ? { job, etag: object.etag } : null;
 }
 
 export const loadJob = async (env: Pick<JobEnv, "JOBS">, id: string) =>
@@ -362,7 +373,7 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
     rows: job.rows,
     processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
-    expires_at: new Date(Date.parse(job.created_at) + RETENTION_DAYS * 86_400_000).toISOString(),
+    expires_at: new Date(expiresAt(job.created_at)).toISOString(),
     source: {
       ...sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION]),
       ...(reverseVersion && { reverse_version: reverseVersion }),
@@ -650,8 +661,11 @@ export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv):
         if (snapshot) await expandSegment(env, snapshot.job, body.segment);
       } else await processChunk(env, body);
       message.ack();
-    } catch (e) {
-      console.error(e instanceof TypeError ? "request type error" : "request failed");
+    } catch {
+      console.error("CSV job message failed", {
+        attempts: message.attempts,
+        kind: message.body?.kind,
+      });
       // dead letter のキューの処理は、R2 の一時的な失敗が収まるまで間を空けてやり直す (cloudflare.config.ts の maxRetries)
       message.retry(batch.queue === DEAD_LETTER_QUEUE ? { delaySeconds: 60 } : undefined);
     }

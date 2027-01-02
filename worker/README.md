@@ -56,7 +56,7 @@ GET  /v1/jobs/{id}/result   # 照合を終えたら、入力の列の後ろに l
 
 未定義のクエリパラメータや JSON のキー（`queries` の各要素も含む）を指定すると、400（`invalid_request`）を返します。ブラウザ用の `key` は各 API で、入力セッションの `session` は `GET /v1/autocomplete` で使えます。
 
-照合中に同梱の入力版か索引の revision が変わると、保存済みの入力を使い、同じジョブ ID で全行を最初から照合し直す。CSV の再送は不要。再実行中は running のまま processed_rows が 0 に戻ることがある。保存期限は最初の受付から 7 日間で変わらない。完了済みのジョブは作り直さない。
+照合中に同梱の入力データのバージョンか索引の revision が変わると、保存済みの入力を使い、同じジョブ ID で全行を最初から照合し直す。CSV の再送は不要。再実行中は running のまま processed_rows が 0 に戻ることがある。[取得期限](#csv-の取得期限と削除)は最初の受付から 7 日間で変わらない。完了済みのジョブは作り直さない。
 
 キューと結果は実行ごとに分ける。旧世代の遅延・再配信や DLQ からの処理は新しい結果に含めない。版の変更が続く場合の無限ループを防ぐため、自動再実行は最大 3 回。さらに変更があると restart_required で停止し、結果取得は 409 (job_restart_required) になる。この場合だけ、版が安定してから元の CSV 全体と同じオプションで新しいジョブを作成する。
 
@@ -154,6 +154,46 @@ pnpm tsx bench/ablate.ts <queries.jsonl>...   # 照合の規則を 1 つずつ�
 node bench/latency.mjs https://company-resolver.queria.io   # 手元から API の応答時間を計測
 ```
 
+## CSV の取得期限と削除
+
+`GET /v1/jobs/{id}` と結果の取得は最初の `created_at` から 7 日間。`expires_at` ちょうどから 404 を返し、新たなキュー処理も始めない。期限前に開始した転送や処理、取得済みのコピーは取り消せない。再送して別のジョブを作ると別の期限になる。
+
+R2 の `JOBS` には次のデータを保存する。すべて `jobs/{id}/` 以下で、キューには処理の種類、ID、世代、分割位置を送る。CSV の列や値は送らない。
+
+| 対象 | 保存内容 |
+| --- | --- |
+| `job.json`、`input/{segment}.json` | 見出しや進捗管理情報、照合に使わない列も含む入力行 |
+| `input/{segment}/{chunk}.json`、`expanded/` | 分割した入力と展開済みの印 |
+| `output/`、`result/` | 分割結果と連結結果。処理に失敗した行も入力とエラー状態を含む |
+| `runs/{generation}/` | 自動再実行の分割入力、印、結果。元の入力は共用し、過去の世代も削除規則の対象 |
+
+受付に失敗すると、その要求で書き込もうとした入力と管理情報をまとめて削除する。削除失敗や中断、一部のキュー送信後に別の処理が書いた断片にもバケットの削除規則が必要になる。
+
+[削除規則](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)は各オブジェクトの書き込みから 7 日で削除対象にする。再実行や管理情報の上書き、遅れて作った結果は起算点が遅くなる。削除は通常、対象時刻から 24 時間以内で、さらにかかる場合もある。取得期限での物理削除は保証できない。[バケットロック](https://developers.cloudflare.com/r2/buckets/bucket-locks/)は削除規則に優先する。
+
+受付、進捗、結果の応答には失敗時も `Cache-Control: no-store` を指定する。API の共通エラー処理では、例外の本文や保存先のパスをログに残さず、API の種類とデータ読み込みエラーかどうかだけを記録する。基盤のアクセスログや外部の監視に記録される URL とヘッダーは別途確認する。ジョブ ID やキーを問い合わせに添付しない。
+
+### 削除設定の確認
+
+`worker/` で、対象環境の読み取り権限がある場合に限り実行する。下記は stg の例。本番は `queria-company-resolver-jobs`、自分の環境は `company-resolver-jobs` をそれぞれ確認する。設定だけを読み、オブジェクトやジョブ ID は取得しない。
+
+```bash
+set -eo pipefail
+bucket=queria-company-resolver-jobs-stg
+{
+  pnpm exec cf r2 buckets lifecycle get "$bucket" &&
+  pnpm exec cf r2 buckets locks get "$bucket"
+} | jq -s . | node --import tsx scripts/check-job-lifecycle.ts
+```
+
+手元の模擬設定でも確認できる。標準入力は削除規則とロック設定の順で 2 件を並べた JSON 配列。
+
+```bash
+echo '[{"rules":[{"enabled":true,"conditions":{"prefix":"jobs/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":604800}}}]},{"rules":[]}]' | node --import tsx scripts/check-job-lifecycle.ts
+```
+
+`jobs/` に有効な 7 日の削除規則が 1 件あり、重複する削除規則や有効なロックがない場合に終了コード 0 を返す。取得失敗や形式不明なら未確認として扱い、利用開始前に設定を見直す。環境、確認日時、判定を記録する。設定だけでは物理削除の完了は分からない。実際の削除を確認する場合は、検証環境で架空の入力だけを使い、期限後の 404 と、最後の書き込みから 7 日と 24 時間を経た後の対象ジョブ配下の残存件数を別々に確かめる。残存時は書き込み時刻、規則の変更時刻、ロックを再確認する。
+
 ## デプロイ
 
 Cloudflare の Workers Builds が、`production` ブランチへの push を `pnpm run deploy`（`cf deploy`）で本番（`queria-company-resolver`）に、`main` への push を `pnpm run deploy:stg`（`cf deploy --mode stg`）で stg（`queria-company-resolver-stg`、https://company-resolver.stg.queria.io）にデプロイする。どちらもルートは `worker/` で、ビルドのコマンドは空にしてある。本番の索引を作る `pnpm build` は deploy のスクリプトの中で走る。stg の索引は `pnpm index:stg` で別に更新する。プレビューのデプロイはしない。main に入った変更は、main → production の PR を「Create a merge commit」でマージすると本番に出る。
@@ -162,24 +202,29 @@ stg は誰でも呼べるが、stg の Queria で発行した API キーが要�
 
 データセットの main が進んだとき（毎日の Sync）は、`.github/workflows/sync.yml` の `deploy` ジョブが本番のトリガーの deploy hook（シークレット `WORKERS_DEPLOY_HOOK_URL`）を呼び、production をビルドし直して本番にデプロイする。
 
-`/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。入力と結果は R2 のライフサイクルの規則で 7 日後に消す（`src/jobs.ts` の `RETENTION_DAYS` と同じ日数）。
+`/v1/jobs` が使う R2 のバケットとキューは、最初のデプロイの前に作る。利用開始前に環境ごとに下記の削除規則を設定し、確認する。
 
-`cf r2 buckets lifecycle replace` はバケットの規則をすべて置き換えるので、バケットを作ったときに入る規則（途中で止まったマルチパートのアップロードを 7 日で中断する）も `RULES` に含める。
+新規バケットには次の削除規則を追加する。既存の規則（マルチパートの中断など）は保持する。`cf r2 buckets lifecycle replace` は全規則を置換するので、下記の 1 件だけで置換しない。
+
+```json
+{
+  "id": "expire-jobs",
+  "enabled": true,
+  "conditions": { "prefix": "jobs/" },
+  "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 604800 } }
+}
+```
 
 ```bash
-RULES='[{"id":"Default Multipart Abort Rule","enabled":true,"conditions":{},"abortMultipartUploadsTransition":{"condition":{"type":"Age","maxAge":604800}}},{"id":"expire-jobs","enabled":true,"conditions":{"prefix":"jobs/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":604800}}}]'
-
 pnpm exec cf r2 buckets create --name queria-company-resolver-jobs
 pnpm exec cf queues create --queue-name company-resolver-jobs
 pnpm exec cf queues create --queue-name company-resolver-jobs-dlq
-pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs --rules "$RULES"
 
 # stg
 pnpm exec cf r2 buckets create --name queria-company-resolver-jobs-stg
 pnpm exec cf r2 buckets create --name company-resolver-index-stg
 pnpm exec cf queues create --queue-name company-resolver-jobs-stg
 pnpm exec cf queues create --queue-name company-resolver-jobs-dlq-stg
-pnpm exec cf r2 buckets lifecycle replace queria-company-resolver-jobs-stg --rules "$RULES"
 ```
 
 stg の Worker は、`pnpm index:stg` で索引を置いてからデプロイする。
