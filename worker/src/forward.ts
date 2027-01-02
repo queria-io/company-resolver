@@ -37,6 +37,7 @@ export type Input = {
 export const RULES = [
   "exact_first",
   "historical_conflict",
+  "omitted_form",
   "legal_form",
   "city_match",
   "city_search",
@@ -603,11 +604,11 @@ const byName = async (read: Client, q: Query, key: string): Promise<Row[]> => {
   return q.on("former_name") ? rows : rows.filter((row) => !row.former);
 };
 
-/** closed_company: 商号の本体と法人格 (住所の市区町村が分かれば市区町村も) が入力と同じ、閉鎖した法人 */
+/** 閉鎖法人の市区町村は、同名の承継先の番号を確認できるまで絞り込まない。 */
 const closedOf = async (read: Client, q: Query): Promise<Row[]> => {
   if (!q.on("closed_company") || !q.core) return [];
   const rows: Row[] = await read.closed_names.byName(q.core);
-  return rows.filter((p) => q.legalOk(p) && cityMatches(q, p));
+  return rows.filter((p) => q.legalOk(p));
 };
 
 /** 同名の閉鎖法人と取り違える場合は、存続法人への自動確定を保留する。
@@ -628,7 +629,26 @@ const reviewClosed = (
         Number(predecessor(b)) - Number(predecessor(a)) ||
         a.legal_entity_number.localeCompare(b.legal_entity_number),
     );
-  if (!rivals.length) return answer;
+  if (!rivals.length) {
+    // 同じ市区町村・同じ商号でも町字が異なる場合、他市の候補より前に1件だけ残す。
+    // 先頭と確定判定は維持する。別法人の承継先とは推測しない。
+    const limit = q.input.limit ?? 5;
+    if (limit === 1 || top.evidence.city !== "exact" || top.evidence.name !== "exact")
+      return answer;
+    const extra = closed
+      .filter((p) => q.cityOk(p) && p.name === q.name && townMismatch(q, p))
+      .sort((a, b) => a.legal_entity_number.localeCompare(b.legal_entity_number))[0];
+    if (!extra || answer.results.some((p) => p.legal_entity_number === extra.legal_entity_number))
+      return answer;
+    const at = answer.results.findIndex((p) => p.evidence.city !== "exact");
+    if (at < 0 && answer.results.length >= limit) return answer;
+    const results = [...answer.results];
+    const [candidate] = answerOf(q, cityOf, "candidates", answer.same_name_count, [
+      { p: extra, ed: 0, cityOk: true },
+    ]).results;
+    results.splice(at < 0 ? results.length : at, 0, candidate);
+    return { ...answer, results: results.slice(0, limit) };
+  }
   const { results } = answerOf(
     q,
     cityOf,
@@ -748,6 +768,34 @@ const answerByFuzzy = (
     : ranked.length > 0
       ? "candidates"
       : "not_found";
+  // 町字が違うのに法人格を省いた名前だけで確定しない。
+  // 索引では法人格を残す種類があり、文字数の差だけで同じ市区町村の候補が下位になる。
+  if (
+    q.on("omitted_form") &&
+    status === "matched" &&
+    q.lf === null &&
+    top.p.legal_form &&
+    townMismatch(q, top.p)
+  ) {
+    const rival = ranked.find(
+      (r) =>
+        r !== top &&
+        townOk(q, r.p) &&
+        !r.p.close_date &&
+        !r.p.former &&
+        r.p.core.replace(
+          /^(社会福祉法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人|学校法人)/u,
+          "",
+        ) === q.core &&
+        r.p.core !== q.core,
+    );
+    if (rival)
+      return answerOf(q, cityOf, "candidates", sameCount, [
+        top,
+        rival,
+        ...ranked.slice(1).filter((r) => r !== rival),
+      ]);
+  }
   return answerOf(q, cityOf, status, sameCount, ranked);
 };
 
@@ -776,9 +824,9 @@ export const forwardMany = async (
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
     const byExact = answerByExact(q, cityOf, rows[i]);
-    const closed = closures[i];
+    const closed = closures[i].filter((p) => cityMatches(q, p));
     const review = (answer: Answer) => {
-      const active = reviewClosed(q, cityOf, answer, closed);
+      const active = reviewClosed(q, cityOf, answer, closures[i]);
       return reviewHistory(q, rows[i], confirmSite(q, rows[i], active));
     };
     const found = byExact && review(byExact);
