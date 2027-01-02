@@ -285,3 +285,5 @@ python scripts/build-operators.py public/operators long_term_care.parquet disabi
 ### 公示の適用
 
 [公示の取得と通知](https://github.com/queria-io/company-resolver/pull/138)で作った JSONL をビルド時に `--notices osaka-notices.jsonl` で追加できます。ローカル処理では締切日、自治体の JSONL、公示の JSONL の順に指定します。自治体の資料がなければ `-` を指定します。公開用の入力に検証専用の資料を混ぜないでください。公示の対象外や未掲載を営業中とは判定できません。
+
+自治体台帳の継続取得と全国の収録状況は[日次確認の手順](scripts/CARE.md)を参照。

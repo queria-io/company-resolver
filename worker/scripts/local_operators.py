@@ -38,13 +38,13 @@ def owner(rows, records, day):
     return None
 
 
-def convert(sources, registry):
+def convert(sources, registry, through=date(2026, 12, 1)):
     groups = defaultdict(list)
     owners = {}
     for idx, (meta, sites) in enumerate(sources):
         day = date.fromisoformat(meta["observed_on"])
         published = date.fromisoformat(meta["published_on"])
-        if not (date(2026, 1, 1) <= day <= published and day <= date(2026, 12, 1)):
+        if not (date(2026, 1, 1) <= day <= published and day <= through):
             raise ValueError("Check dates against local-names.sql")
         for row in sites:
             number = row["事業所番号"]
