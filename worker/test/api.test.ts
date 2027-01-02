@@ -17,6 +17,7 @@ describe("API の共通の決めごと", () => {
     ] as const;
     for (const [url, attribution] of cases) {
       const res = await app.request(url, {}, env);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
       expect(res.headers.has("X-Data-Version")).toBe(false);
       const body = (await res.json()) as { source: unknown };
       expect(body.source).toEqual({
