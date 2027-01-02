@@ -99,7 +99,8 @@
             "legal_form": { "kind": "text", "nullable": true },
             "name": { "kind": "text", "nullable": false },
             "former": { "kind": "text", "nullable": true },
-            "town": { "kind": "integer", "nullable": true }
+            "town": { "kind": "integer", "nullable": true },
+            "historical_conflict": { "kind": "boolean", "nullable": false }
           },
           "exact_names.byText.terms": {
             "g": { "kind": "text", "nullable": false },
@@ -114,7 +115,8 @@
             "legal_form": { "kind": "text", "nullable": true },
             "name": { "kind": "text", "nullable": false },
             "former": { "kind": "text", "nullable": true },
-            "town": { "kind": "integer", "nullable": true }
+            "town": { "kind": "integer", "nullable": true },
+            "historical_conflict": { "kind": "boolean", "nullable": false }
           },
           "closed_names.byName": {
             "core": { "kind": "text", "nullable": false },
@@ -190,7 +192,8 @@
             "legal_form": { "kind": "text", "nullable": true },
             "name": { "kind": "text", "nullable": false },
             "former": { "kind": "text", "nullable": true },
-            "town": { "kind": "integer", "nullable": true }
+            "town": { "kind": "integer", "nullable": true },
+            "historical_conflict": { "kind": "boolean", "nullable": false }
           }
         },
         "columns": {
@@ -201,7 +204,8 @@
             ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
             ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
             ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-            ["town", "INT32", "INT_32", "OPTIONAL"]
+            ["town", "INT32", "INT_32", "OPTIONAL"],
+            ["historical_conflict", "BOOLEAN", "", "OPTIONAL"]
           ],
           "exact_names.byText.terms": [
             ["g", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
@@ -216,7 +220,8 @@
             ["legal_form", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
             ["name", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
             ["former", "BYTE_ARRAY", "UTF8", "OPTIONAL"],
-            ["town", "INT32", "INT_32", "OPTIONAL"]
+            ["town", "INT32", "INT_32", "OPTIONAL"],
+            ["historical_conflict", "BOOLEAN", "", "OPTIONAL"]
           ],
           "exact_names.byText.hot": [],
           "closed_names.byName": [
@@ -290,7 +295,7 @@
     }
   },
   "sourceCreatedAt": null,
-  "revision": "4824a525285bedce648da883b05103b8842c770b1c8c969cb298b85d8e916cdb",
-  "bytes": 34788,
+  "revision": "fc348a1ad6d00eea151f1e9b1c7688837329e5eec352f63543c466f4e58971c0",
+  "bytes": 35334,
   "files": 11
 }

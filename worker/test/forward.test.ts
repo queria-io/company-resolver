@@ -106,6 +106,21 @@ describe("citiesIn", () => {
       evidence: { city: "exact", town: "exact" },
     });
 
+    const partial = { name: "社会福祉法人架空福祉", address: "沖縄県", limit: 1 };
+    const ranked = await forwardOf(stub, cities, partial);
+    expect(ranked.status).toBe("ambiguous");
+    expect(ranked.results[0]).toMatchObject({
+      prefecture: "沖縄県",
+      evidence: { city: "missing" },
+    });
+    for (const input of [
+      { ...partial, address: "沖縄県不明" },
+      { ...partial, address_kind: "site" as const },
+    ]) {
+      const unchanged = await forwardOf(stub, cities, input);
+      expect(unchanged).toEqual(await forwardOf(stub, cities, input, new Set(["prefecture_rank"])));
+    }
+
     const variant = await forwardOf(
       stub,
       cities.map((c) => ({ ...c, city_and_county: c.city_and_county.replace("嘉手納", "聖籠") })),
@@ -513,6 +528,126 @@ describe("/v1/forward の住所の種類 (address_kind)", () => {
   });
 });
 
+it("医療法人の略記を展開し、同じ商号の会社と区別する", async () => {
+  const core = "医療法人社団架空会";
+  const active = {
+    legal_entity_number: "1000000000001",
+    legal_form: null,
+    name: core,
+    core,
+    former: null,
+    local_government_code: null,
+  };
+  const read = {
+    closed_names: { byName: async () => [] },
+    exact_names: {
+      byName: async (key: string) =>
+        key === core
+          ? [
+              {
+                ...active,
+                legal_entity_number: "1000000000002",
+                legal_form: "株式会社",
+                name: "株式会社" + core,
+              },
+              active,
+            ]
+          : [],
+      byText: { terms: async () => [] },
+    },
+  } as unknown as Client;
+  const answer = await forwardOf(read, [], { name: "（医社）架空会" });
+  expect(answer.status).toBe("matched");
+  expect(answer.results[0]).toMatchObject({
+    name: core,
+    evidence: { name: "normalized", legal_form: "exact" },
+  });
+  expect(answer.results[1].evidence.legal_form).toBe("mismatch");
+});
+
+it("法人格のない入力で町字が他の法人格の候補にだけ合う場合は保留する", async () => {
+  const cities = [
+    { local_government_code: "131024", prefecture: "東京都", city_and_county: "中央区" },
+  ];
+  const active = {
+    legal_entity_number: "1000000000001",
+    legal_form: "株式会社",
+    name: "株式会社架空商会",
+    core: "架空商会",
+    former: null,
+    town: townOf("日本橋"),
+    local_government_code: "131024",
+  };
+  const other = {
+    ...active,
+    legal_entity_number: "1000000000002",
+    legal_form: null,
+    name: "社会福祉法人架空商会",
+    core: "社会福祉法人架空商会",
+    town: townOf("銀座"),
+  };
+  const similar = {
+    ...active,
+    legal_entity_number: "1000000000003",
+    name: "株式会社架空商館",
+    core: "架空商館",
+  };
+  const read = {
+    closed_names: { byName: async () => [] },
+    exact_names: {
+      byName: async () => [active],
+      byText: {
+        terms: async () => [{ text: "架空", df: 3, idf: 1 }],
+        matches: async (terms: unknown[]) =>
+          [active, similar, other].map((row) => ({ row, terms })),
+      },
+    },
+  } as unknown as Client;
+  const input = { name: "架空商会", address: "東京都中央区銀座" };
+  const answer = await forwardOf(read, cities, input);
+  expect(answer.status).toBe("candidates");
+  expect(answer.results[1]).toMatchObject({ name: other.name, evidence: { town: "exact" } });
+  expect((await forwardOf(read, cities, { ...input, limit: 1 })).status).toBe("candidates");
+  expect((await forwardOf(read, cities, { ...input, name: active.name })).status).toBe("matched");
+  expect((await forwardOf(read, cities, { ...input, address: "東京都中央区八重洲" })).status).toBe(
+    "matched",
+  );
+});
+
+describe("過去の商号と市区町村の重複", () => {
+  it("存続法人が一意でも旧所在地と競合すれば上限や検索経路によらず保留する", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const client = {
+      ...read,
+      exact_names: {
+        ...read.exact_names,
+        byName: async (key: string) =>
+          (await read.exact_names.byName(key)).map((row) => ({
+            ...row,
+            historical_conflict: true,
+          })),
+      },
+    } as Client;
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2", limit: 1 };
+    for (const off of [new Set<Rule>(), new Set<Rule>(["exact_first"])]) {
+      const answer = await forwardOf(client, cities, input, off);
+      expect(answer).toMatchObject({
+        status: "candidates",
+        historical_conflict: true,
+        same_name_count: 1,
+        results: [{ legal_entity_number: "1000000000017", successor_legal_entity_number: null }],
+      });
+    }
+    expect((await forwardOf(client, cities, input, new Set(["historical_conflict"]))).status).toBe(
+      "matched",
+    );
+    expect(await forwardOf(client, cities, { name: input.name })).not.toHaveProperty(
+      "historical_conflict",
+    );
+  });
+});
+
 describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
   it("商号が同じ閉鎖した法人を、閉鎖日と承継先つきで候補の先頭に返し、matched にしない", async () => {
     const answer = await forward({ name: "旧クエリア株式会社", address: "東京都千代田区" });
@@ -535,10 +670,141 @@ describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
     expect(answers.flatMap((a) => a.results).every((c) => c.status === "active")).toBe(true);
   });
 
-  it("現存する法人だけで 1 件に決まれば、閉鎖した法人は返さない", async () => {
+  it("商号と市区町村が同じで町字が違う閉鎖法人を確定値と分けて返す", async () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2" });
     expect(answer.status).toBe("matched");
-    expect(answer.results.every((c) => c.status === "active" && c.close_date === null)).toBe(true);
+    expect(answer.results.slice(0, 2)).toMatchObject([
+      { status: "active", legal_entity_number: "1000000000017" },
+      {
+        status: "closed",
+        legal_entity_number: "1000000000019",
+        successor_legal_entity_number: null,
+        evidence: { town: "mismatch" },
+      },
+    ]);
+  });
+
+  it("同市の閉鎖法人は他市の同名法人より前に1件だけ返し、上限1なら先頭を保つ", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2" };
+    const client = {
+      ...read,
+      exact_names: {
+        ...read.exact_names,
+        byName: async (key: string) => {
+          const rows = await read.exact_names.byName(key);
+          return [
+            ...rows,
+            { ...rows[0], legal_entity_number: "1000000000100", local_government_code: "131016" },
+          ];
+        },
+      },
+      closed_names: {
+        byName: async (key: string) => {
+          const rows = await read.closed_names.byName(key);
+          return [...rows, { ...rows[0], legal_entity_number: "1000000000101" }];
+        },
+      },
+    } as Client;
+    const answer = await forwardOf(client, cities, input);
+    expect(answer.status).toBe("matched");
+    expect(answer.results.map((r) => r.legal_entity_number)).toEqual([
+      "1000000000017",
+      "1000000000019",
+      "1000000000100",
+    ]);
+    for (const limit of [1, 2]) {
+      const short = await forwardOf(client, cities, { ...input, limit });
+      expect(short.status).toBe("matched");
+      expect(short.results).toEqual(answer.results.slice(0, limit));
+    }
+  });
+
+  it("他市の閉鎖法人は承継先番号が先頭と一致するときだけ保留して返す", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2" };
+    for (const linked of [false, true]) {
+      const client = {
+        ...read,
+        closed_names: {
+          byName: async (key: string) =>
+            (await read.closed_names.byName(key)).map((row) => ({
+              ...row,
+              local_government_code: "131016",
+              successor_legal_entity_number: linked ? "1000000000017" : "1000000000001",
+            })),
+        },
+      } as Client;
+      for (const limit of [1, 2, 5]) {
+        const answer = await forwardOf(client, cities, { ...input, limit });
+        expect(answer.status).toBe(linked ? "candidates" : "matched");
+        expect(answer.results[0].legal_entity_number).toBe("1000000000017");
+        expect(answer.results.some((p) => p.status === "closed")).toBe(linked && limit > 1);
+        if (linked && limit > 1) expect(answer.results[1].evidence.city).toBe("mismatch");
+      }
+    }
+  });
+
+  it("同じ町字の同名法人は承継関係を推測せず保留する", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const client = {
+      ...read,
+      closed_names: {
+        byName: async (key: string) =>
+          (await read.closed_names.byName(key)).map((row) => ({
+            ...row,
+            town: townOf("日本橋1-2"),
+          })),
+      },
+    } as Client;
+    const answer = await forwardOf(client, cities, {
+      name: "株式会社サンプル",
+      address: "東京都中央区日本橋1-2",
+    });
+    expect(answer).toMatchObject({ status: "candidates", same_name_count: 1 });
+    expect(answer.results.slice(0, 2)).toMatchObject([
+      { status: "active", legal_entity_number: "1000000000017" },
+      { status: "closed", successor_legal_entity_number: null },
+    ]);
+  });
+
+  it("承継先と旧法人の番号を区別し、候補の上限や検索経路で確定判定を変えない", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2" };
+    const lookup = read.closed_names.byName;
+    const client = {
+      ...read,
+      closed_names: {
+        byName: async (key: string) =>
+          (await lookup(key)).map((row) => ({
+            ...row,
+            successor_legal_entity_number: "1000000000017",
+          })),
+      },
+    } as Client;
+    for (const off of [new Set<Rule>(), new Set<Rule>(["exact_first"])]) {
+      const answer = await forwardOf(client, cities, input, off);
+      expect(answer.status).toBe("candidates");
+      expect(answer.results.slice(0, 2)).toMatchObject([
+        { legal_entity_number: "1000000000017", status: "active" },
+        {
+          legal_entity_number: "1000000000019",
+          status: "closed",
+          successor_legal_entity_number: "1000000000017",
+        },
+      ]);
+      expect(answer.results.filter((p) => p.legal_entity_number === "1000000000019")).toHaveLength(
+        1,
+      );
+      expect(await forwardOf(client, cities, { ...input, limit: 1 }, off)).toMatchObject({
+        status: "candidates",
+        results: [answer.results[0]],
+      });
+    }
   });
 
   it("町字が閉鎖した法人とだけ合えば、商号が同じ現存する法人に決めない", async () => {
@@ -851,5 +1117,46 @@ describe("/v1/forward/batch", () => {
   it("本文が JSON でなければ 400", async () => {
     const res = await app.request("/v1/forward/batch", { method: "POST", body: "x" }, env);
     expect(res.status).toBe(400);
+  });
+});
+
+describe("法人格を含む事業所名 (site_owner)", () => {
+  it("本店と市区町村が違う支店名でも、最長一致の法人を確認用に返す", async () => {
+    const answer = await forward({
+      name: "茨城県交通サービス㈱　土浦支店",
+      address: "茨城県土浦市",
+      address_kind: "site",
+      limit: "1",
+    });
+    expect(answer.status).toBe("candidates");
+    expect(answer.results).toHaveLength(1);
+    expect(answer.results[0]).toMatchObject({
+      legal_entity_number: "1000000000016",
+      evidence: { name: "parent", legal_form: "exact", city: "mismatch" },
+    });
+  });
+
+  it("本店の市区町村と一致しても確定せず、同名法人を残す", async () => {
+    const answer = await forward({ name: "株式会社見本運輸府中営業所", address: "東京都府中市" });
+    expect(answer.status).toBe("candidates");
+    expect(
+      answer.results.filter((p) => p.evidence.name === "parent").map((p) => p.legal_entity_number),
+    ).toEqual(["1000000000024", "1000000000023"]);
+  });
+
+  it("後株の前までを商号とし、短い別法人に寄せない", async () => {
+    const answer = await forward({ name: "茨城県交通東日本株式会社水戸支店" });
+    expect(answer.results.map((r) => r.evidence.name)).not.toContain("parent");
+  });
+
+  it("旧商号だけが同じ法人格のときや、事業所名と判断できないときは寄せない", async () => {
+    for (const name of [
+      "茨城県交通サービス有限会社水戸支店",
+      "株式会社茨城県交通サービス水戸支店協会",
+      "合同会社茨城県交通水戸営業所",
+    ]) {
+      const answer = await forward({ name });
+      expect(answer.results.map((r) => r.evidence.name)).not.toContain("parent");
+    }
   });
 });

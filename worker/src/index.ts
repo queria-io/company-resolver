@@ -172,6 +172,20 @@ const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
 const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
   console.log(JSON.stringify({ forward: true, via, ...kind }));
 
+async function rateKey(ip: string) {
+  const bytes = new TextEncoder().encode(
+    "company-rate:" + Math.floor(Date.now() / 86400000) + ":" + ip,
+  );
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+app.use("/v1/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
+
 app.get("/v1/establishments/resolve", async (c) => {
   const params = new URL(c.req.url).searchParams;
   rejectUnknown(params, Object.keys(siteInput.shape));
@@ -246,7 +260,11 @@ const forwardBatch = async (c: Context<AppEnv>, queries: unknown) => {
   }
   // 回数は索引を読む問い合わせだけ数える (誤りのある問い合わせで上限を使わせない)
   const ip = c.req.header("cf-connecting-ip");
-  if (c.env.BATCH_LIMITER && ip && !(await c.env.BATCH_LIMITER.limit({ key: ip })).success) {
+  if (
+    c.env.BATCH_LIMITER &&
+    ip &&
+    !(await c.env.BATCH_LIMITER.limit({ key: await rateKey(ip) })).success
+  ) {
     return fail("rate_limited", RATE_LIMITED);
   }
   const { read, log, version, finish } = await assets(c.env, "batch");
@@ -304,6 +322,11 @@ const JOB_ERROR_CODE = {
   429: "rate_limited",
 } as const;
 
+app.use("/v1/jobs/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
+
 app.post("/v1/jobs", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, [
     "encoding",
@@ -348,7 +371,7 @@ app.post("/v1/jobs", async (c) => {
     addressColumn: c.req.query("address_column"),
     addressKind,
     // 回数は見出しを確かめたあとに数える (列の名前の誤りで回数を使わない)
-    limit: async () => !limiter || !ip || (await limiter.limit({ key: ip })).success,
+    limit: async () => !limiter || !ip || (await limiter.limit({ key: await rateKey(ip) })).success,
     version,
     revision,
   });

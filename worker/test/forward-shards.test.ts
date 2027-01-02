@@ -86,6 +86,7 @@ it("検索に使う行の列が揃っている", () => {
     name: true,
     legal_form: true,
     town: true,
+    historical_conflict: true,
     legal_entity_number: true,
     core: true,
     former: true,

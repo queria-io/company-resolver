@@ -1,0 +1,19 @@
+$schema: https://tabledoc.queria.io/schemas/table/v1.json
+title:
+  ja: 法人の変更前の商号と市区町村
+  en: Corporate names and municipalities before a change
+description:
+  ja: |-
+    商号または市区町村が変わる直前の履歴行から、商号と市区町村の組を取得します。別法人の過去の情報と重なる候補の確認に使います。訂正の直前の行は、商号変更の記録に旧商号と同じ市区町村がある場合だけ残します。収録期間外の変更は含みません。
+  en: |-
+    Name and municipality pairs from the same record immediately before either changed. Used to flag potential matches to a different corporation. Before a correction, a pair is retained only if the name change record confirms the prior name and municipality. Coverage is limited to the available history.
+topics:
+  - 法人番号
+sources: [houjin-bangou]
+columns:
+  - name: legal_entity_number
+    title: 法人番号
+  - name: name
+    title: 変更前の商号
+  - name: local_government_code
+    title: 変更前の全国地方公共団体コード
