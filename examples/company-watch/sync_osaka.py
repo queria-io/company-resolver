@@ -51,8 +51,7 @@ def issues(fetch):
     return set(names)
 
 
-def discover(fetch, filename):
-    html = page(fetch, ROOT + filename)
+def extract_links(html, filename):
     day = date.fromisoformat(filename[:8])
     label = f"令和{day.year - 2018}年{day.month}月{day.day}日発行分"
     if label not in html:
@@ -92,7 +91,45 @@ def identity(row):
     )
 
 
-def update(folder, fetch, today):
+ARTICLE = re.compile(
+    r'<a href="(' + re.escape(ROOT) + r'cmsfiles/\d+/\d+/\d+\.pdf)">([^<]+)</a>'
+)
+CORRECTION = re.compile("訂正|正誤|撤回|取下げ|取り下げ")
+
+
+def review(folder, today, reason, **details):
+    event = {"checked_on": today, "reason": reason, **details}
+    atomic(
+        folder / "review.json",
+        json.dumps(event, ensure_ascii=False, sort_keys=True).encode(),
+    )
+    raise ValueError(f"{reason}: check review.json")
+
+
+def articles(folder, fetch, html, today):
+    result = {}
+    for url, title in ARTICLE.findall(html):
+        correction = CORRECTION.search(title)
+        if not correction and not re.search(TARGET + r"（PDF", title):
+            continue
+        raw = fetch(url)
+        if not raw.startswith(b"%PDF-"):
+            raise ValueError("invalid article PDF")
+        result[url] = digest(raw)
+        if correction:
+            text = subprocess.check_output(
+                ["pdftotext", "-", "-"], input=raw, timeout=30
+            ).decode()
+            clean = re.sub(r"\s", "", text)
+            if not clean or "障害福祉" in title + clean or "事業所番号" in clean:
+                review(
+                    folder, today, "possible correction", url=url, sha256=result[url]
+                )
+    return result
+
+
+def update(folder, fetch, today, force=False):
+    state = {}
     pointer = folder / "summary.json"
     seen, docs, facts = set(), {}, {}
     if pointer.exists():
@@ -117,22 +154,71 @@ def update(folder, fetch, today):
         raise ValueError("future issue")
     # The official page drops the previous fiscal year in April.
     fiscal_start = f"{latest.year - (latest.month < 4)}0401"
-    if any(name[:8] >= fiscal_start for name in seen - pages):
-        raise ValueError("previously listed issue missing")
+    missing = sorted(name for name in seen - pages if name[:8] >= fiscal_start)
+    if missing:
+        review(folder, today, "previously listed issue missing", issues=missing)
     added = pages - seen
     before = len(facts)
     old_docs = len(docs)
-    for name in sorted(added):
-        for url, (published, action) in discover(fetch, name):
-            if url in docs:
+    previous = state.get("issue_sources", {})
+    sources = dict(previous)
+    last = state.get("audited_on")
+    audit = (
+        force
+        or not last
+        or (date.fromisoformat(today) - date.fromisoformat(last)).days >= 7
+        or (folder / "review.json").exists()
+    )
+    # Legacy snapshots stored only attachment hashes. Verify the full set before
+    # trusting the per-issue mapping. Never infer a withdrawal at fiscal rollover.
+    legacy = {
+        r["source_url"]
+        for r in facts.values()
+        if r["published_on"].replace("-", "") >= fiscal_start
+    }
+    verified = set()
+    for name in sorted(pages if audit else added):
+        html = page(fetch, ROOT + name)
+        links = dict(extract_links(html, name))
+        current = {
+            "annexes": {u: list(m) for u, m in links.items()},
+            "articles": articles(folder, fetch, html, today),
+        }
+        if name in previous and current != previous[name]:
+            review(
+                folder,
+                today,
+                "article or annex links changed",
+                issue=name,
+                old=previous[name],
+                new=current,
+            )
+        sources[name] = current
+        for url, (published, action) in links.items():
+            if url in verified or (name in added and url in docs):
                 raise ValueError("unexpected duplicate annex URL")
+            verified.add(url)
             data = fetch(url)
             if not data.startswith(b"%PDF-"):
                 raise ValueError(f"expected PDF at {url}")
             sha = digest(data)
+            if name not in added:
+                if docs.get(url) != sha:
+                    review(
+                        folder,
+                        today,
+                        "annex replaced or added",
+                        issue=name,
+                        url=url,
+                        old=docs.get(url),
+                        new=sha,
+                    )
+                continue
             for row in decode(data, published, action, url, sha):
                 facts.setdefault(identity(row), row)
             docs[url] = sha
+    if audit and legacy - verified:
+        review(folder, today, "annex missing", urls=sorted(legacy - verified))
     if not facts:
         raise ValueError("no target annexes found, check the index and format")
     payload = "".join(
@@ -150,6 +236,8 @@ def update(folder, fetch, today):
         "issues": len(seen | pages),
         "annexes": len(docs),
         "issue_files": sorted(seen | pages),
+        "audited_on": today if audit else last,
+        "issue_sources": sources,
         "documents": docs,
         "data_file": sha + ".jsonl",
         "sha256": sha,
@@ -158,6 +246,7 @@ def update(folder, fetch, today):
     if len(facts) > before or not (folder / state["data_file"]).is_file():
         atomic(folder / state["data_file"], payload)
     atomic(pointer, json.dumps(state, ensure_ascii=False, sort_keys=True).encode())
+    (folder / "review.json").unlink(missing_ok=True)
     return {
         "new_issues": len(added),
         "new_annexes": len(docs) - old_docs,
@@ -166,17 +255,21 @@ def update(folder, fetch, today):
     }
 
 
-def sync(folder, fetch=download):
+def sync(folder, fetch=download, force=False):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (folder / ".lock").open("a") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return update(
-            folder, fetch, datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat()
+            folder,
+            fetch,
+            datetime.now(ZoneInfo("Asia/Tokyo")).date().isoformat(),
+            force,
         )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--audit", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(sync(args.directory)))
+    print(json.dumps(sync(args.directory, force=args.audit)))
