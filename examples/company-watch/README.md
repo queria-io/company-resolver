@@ -94,3 +94,29 @@ uv run watch.py --db sites.sqlite events
 通知は上記と同じ手順で、送信するときだけ `uv run watch.py --db sites.sqlite deliver` を実行します。通知 ID は表名・サービスコード・事業所番号・変更後の基準日から作ります。受信例は `operator_notifications` に最後に通知された公表値を保存します。遅れて届いた以前の通知は `inbox` だけに残します。
 
 出典は[障害福祉サービス等情報公表システム](https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/)（[利用規約](https://www.wam.go.jp/content/wamnet/pcpub/syogai/shofukupubsys/shofukupubsys02.html)）と[厚生労働省の介護サービス情報公表システム](https://www.mhlw.go.jp/stf/kaigo-kouhyou_opendata.html)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）です。Queria が公表データを抽出・加工し、比較した結果です。
+
+## 事業所の指定・廃止・休止・再開を公示で確認する
+
+同じ事業所番号でもサービスによって届出が異なります。監視 CSV は operators.py と同じ service_code,establishment_number の2列です。制度ごとに分けます。公表日と異動日の両方が指定日以前の事実だけを、既存の署名付き通知の送信待ちに登録します。送信は別途 deliver を実行したときだけです。
+
+```sh
+python osaka_notices.py ./gazettes > osaka-notices.jsonl
+python notices.py --db welfare.sqlite --as-of 2026-06-30 welfare.csv osaka-notices.jsonl
+```
+
+Python 3.11 以降、curl、Poppler の pdftotext を使います。取得対象は大阪市公報の[2026年4月30日](https://www.city.osaka.lg.jp/koho/20260430.html)と[5月29日](https://www.city.osaka.lg.jp/koho/20260529.html)の指定障害福祉サービスに関する別紙4件です。[大阪市の利用条件](https://www.city.osaka.lg.jp/main/site_policy/0000000124.html)に従い、指定・廃止をサービス別に分割した結果に出典と加工表示を添えます。原票の URL、ハッシュと行数を固定しています。新しい公報は自動取得しません。
+
+### 休止・再開の手元での検証
+
+[香川県の2025年度公表分](https://www.pref.kagawa.lg.jp/kenko/fukushi/1002656/1002676/1002767/1002769.html)の8資料から、介護予防を除く事業所番号、サービス、届出の区分と日付、出典のみを使います。[県の運用ポリシー](https://www.pref.kagawa.lg.jp/about/1022192.html)は原票の商用再配布を一律に許可していません。原文、表、代表者情報は保存しません。手元での検証用に限り、配信用データに含めません。
+
+```sh
+python kagawa_facts.py > local-only.jsonl
+python notices.py --db local.sqlite --as-of 2026-03-31 care.csv local-only.jsonl
+```
+
+### 通知の読み方
+
+- site_notice の action は designated（指定）、closed（当該サービスの廃止）、suspended（休止）、resumed（再開）。同じ適用日について区分が一致しないときは conflict で evidence の原典を確認します。法人自体の閉鎖や承継は推定しません。
+- 初回は対象期間の公示も登録します。同じサービス、番号、異動日、区分の再取得は重複登録しません。異なる区分の追記は要確認です。訂正や撤回は自動解決しません。配信された記録は inbox に残し、受信順が逆でも site_notices の新しい日付を古い状態で上書きしません。
+- [運営法人の候補](../../README.md)の台帳を組み立てるときは JSONL を --notices で指定します。公示を根拠に古い法人を補う処理を止めても、商号の検索結果は残ります。独立した通知例なので監視先の設定と公示の更新は利用者が行います。

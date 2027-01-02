@@ -42,6 +42,26 @@ def receive(db, secret, timestamp, signature, key, body):
             "INSERT INTO inbox VALUES (?,?) ON CONFLICT(id) DO NOTHING", (key, body)
         ).rowcount:
             return False
+        if event["type"] == "site_notice":
+            # An effective date is not an operator observation date. Preserve both.
+            db.execute("""CREATE TABLE IF NOT EXISTS site_notices(
+                code TEXT, number TEXT, effective_on TEXT, facts INTEGER, data TEXT NOT NULL,
+                PRIMARY KEY(code, number))""")
+            db.execute(
+                """INSERT INTO site_notices VALUES (?,?,?,?,?)
+                ON CONFLICT(code,number) DO UPDATE SET effective_on=excluded.effective_on,
+                    facts=excluded.facts, data=excluded.data
+                WHERE excluded.effective_on>site_notices.effective_on OR
+                    (excluded.effective_on=site_notices.effective_on AND excluded.facts>site_notices.facts)""",
+                (
+                    event["service_code"],
+                    event["establishment_number"],
+                    event["effective_on"],
+                    len(event["evidence"]),
+                    json.dumps(event, ensure_ascii=False),
+                ),
+            )
+            return True
         if event["type"] in ("operator_number_changed", "operator_review"):
             # Preserve late arrivals in inbox without reverting the latest observation.
             db.execute(
