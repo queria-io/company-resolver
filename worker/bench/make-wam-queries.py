@@ -70,6 +70,7 @@ def prepare(files, excluded, limit):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offset", type=int, default=0, help="抽出順の先頭から除く法人数")
     parser.add_argument("excluded", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("archives", type=Path, nargs="+")
@@ -77,7 +78,12 @@ if __name__ == "__main__":
     ids = {json.loads(line)["truth"] for line in args.excluded.read_text().splitlines()}
     if not ids or not all(re.fullmatch("[0-9]{13}", n) for n in ids):
         raise ValueError("invalid exclusion list")
-    sample, stats = prepare(args.archives, ids, 5000)
+    if args.offset < 0:
+        parser.error("--offset must be nonnegative")
+    pool, stats = prepare(args.archives, ids, args.offset + 5000)
+    sample = pool[args.offset:]
+    stats["offset"] = args.offset
+    stats["selected"] = len(sample)
     print(json.dumps(stats))
     if len(sample) < 5000:
         raise ValueError("need at least 5000 eligible companies")
