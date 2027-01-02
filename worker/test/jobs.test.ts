@@ -351,6 +351,68 @@ describe("/v1/jobs", () => {
     expect(text.split("\r\n")[1]).toContain(",1000000000001,");
   });
 
+  it("保存後に応答を失っても入力を消し、保存先の例外に含まれる値をログや応答に出さない", async () => {
+    const prefix = "jobs/";
+    const keys = async () => (await env.JOBS.list({ prefix })).objects.map((o) => o.key);
+    const before = await keys();
+    const written: string[] = [];
+    const jobs = {
+      async put(key: string, data: string) {
+        await env.JOBS.put(key, data);
+        written.push(key);
+        throw new Error("test-only: " + key);
+      },
+      delete: (paths: string[]) => env.JOBS.delete(paths),
+    } as unknown as R2Bucket;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await app.request(
+        "/v1/jobs",
+        { method: "POST", body: "name\ninput\n" },
+        { ...env, JOBS: jobs },
+      );
+      expect(written).toHaveLength(1);
+      expect(await keys()).toEqual(before);
+      expect(response.status).toBe(500);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.text()).not.toContain(written[0]);
+      expect(log.mock.calls).toEqual([
+        ["API request failed", { api: "company-resolver", unavailable: false }],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("受付拒否、処理中、キーの期限切れ、進捗の応答を保存させない", async () => {
+    const invalid = await post("other\nx\n");
+    const job = await (await post("name\nx\n")).json<JobStatus>();
+    const url = "/v1/jobs/" + job.id;
+    const progress = await app.request(url, {}, env);
+    const pending = await app.request(url + "/result", {}, env);
+    const denied = await app.request(
+      url + "/result",
+      {},
+      {
+        ...env,
+        KEYS: {
+          check: async () => ({
+            ok: false as const,
+            status: 401 as const,
+            code: "key_expired" as const,
+            message: "Expired",
+          }),
+        },
+      },
+    );
+    expect([invalid.status, progress.status, pending.status, denied.status]).toEqual([
+      400, 200, 409, 401,
+    ]);
+    for (const response of [invalid, progress, pending, denied]) {
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+  });
+
   it("受付に失敗したときは書き込んだ入力と管理情報だけ消す", async () => {
     const keys = async () => (await env.JOBS.list({ prefix: "jobs/" })).objects.map((o) => o.key);
     await post("name\nkeep\n");

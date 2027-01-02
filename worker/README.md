@@ -168,6 +168,8 @@ R2 の `JOBS` には次のデータを保存する。すべて `jobs/{id}/` 以�
 
 [削除規則](https://developers.cloudflare.com/r2/buckets/object-lifecycles/)は各オブジェクトの書き込みから 7 日で削除対象にする。再実行や管理情報の上書き、遅れて作った結果は起算点が遅くなる。削除は通常、対象時刻から 24 時間以内で、さらにかかる場合もある。取得期限での物理削除は保証できない。[バケットロック](https://developers.cloudflare.com/r2/buckets/bucket-locks/)は削除規則に優先する。
 
+受付、進捗、結果の応答には失敗時も `Cache-Control: no-store` を指定する。API の共通エラー処理では、例外の本文や保存先のパスをログに残さず、API の種類とデータ読み込みエラーかどうかだけを記録する。基盤のアクセスログや外部の監視に記録される URL とヘッダーは別途確認する。ジョブ ID やキーを問い合わせに添付しない。
+
 ### 削除設定の確認
 
 `worker/` で、対象環境の読み取り権限がある場合に限り実行する。下記は stg の例。本番は `queria-company-resolver-jobs`、自分の環境は `company-resolver-jobs` をそれぞれ確認する。設定だけを読み、オブジェクトやジョブ ID は取得しない。
