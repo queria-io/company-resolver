@@ -212,3 +212,28 @@ python scripts/build-operators.py public/operators long_term_care.parquet disabi
 原票の法人番号欄が空のため、[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)を加工した変更履歴から、基準日までの商号を抽出します。NFKC と空白除去後の商号が抽出範囲で1法人に限られる場合だけ番号を付けます。過去の履歴には収録漏れがあり得ます。大阪府の原票に法人番号が記載されていたという意味ではありません。
 
 大阪府の原票は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)、国税庁は[利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)に従います。加工した結果を共有するときは応答の出典・加工表示・ライセンスのリンクを添えてください。大阪府のファイルが更新された場合は基準日、公開日、サービスの対応、ハッシュと照合期間を確認してから更新してください。
+
+### 複数地域と同名法人を照合する
+
+大阪府だけを扱う場合の手順に代えて、次の手順で複数地域を一度に処理できます。curl が必要です。原票の SHA-256 が変わったときは処理を止め、対象日、列、利用条件とサービスの対応を確認します。原票と中間ファイルは public の外に保管します。
+
+```sh
+python scripts/care_lists.py ./lists --download
+queria sql -f scripts/local-names.sql --format csv --out registry.csv --timeout 600
+python scripts/local_operators.py registry.csv lists/metadata.json > municipal.jsonl
+python scripts/build-operators.py public/operators long_term_care.parquet disability_welfare.parquet --municipal municipal.jsonl
+```
+
+| 取得元 | 対象と扱い |
+| --- | --- |
+| [大阪府](https://data.bodik.jp/dataset/270008_care_service) | 2026年3月1日基準、3月30日更新 |
+| [岐阜県](https://gifu-opendata.pref.gifu.lg.jp/dataset/c11178-005) | 2026年3月更新の22市町に限定。基準日は月単位のため月末を格納し、precision は month。3月31日から参照 |
+| [堺市](https://data.bodik.jp/dataset/271403_sakai_kyotakuservice) | 2026年12月1日基準、12月8日更新。居宅、地域密着型、施設の3表 |
+
+このデータベースは以下の著作物を改変して利用しています。【全県データ】介護サービス事業所一覧（岐阜県）、介護サービス事業所一覧（大阪府）、居宅サービス等事業所一覧表・地域密着型施設等一覧表・施設一覧表（堺市）。いずれも[クリエイティブ・コモンズ・ライセンス 表示 4.0 国際](https://creativecommons.org/licenses/by/4.0/deed.ja)。[岐阜県の規約](https://www.pref.gifu.lg.jp/uploaded/attachment/467216.pdf)も確認してください。サービス別に整理し、国税庁の法人番号変更履歴と照合しています。市区町村の判定に使った事業所住所は補助資料の照合結果に含めません。
+
+各資料の基準日までに変更と更新の両方が記録された商号を使います。同じ商号が複数あれば、本店の都道府県・市区町村が事業所の住所の先頭と一致する法人を調べます。所在地の欠落や同じ市区町村内の重複があれば選びません。一致しても本店と事業所が異なる場合は誤ることがあります。確認済みの関係として転用しないでください。
+
+### 公示の適用
+
+[公示の取得と通知](https://github.com/queria-io/company-resolver/pull/138)で作った JSONL をビルド時に `--notices osaka-notices.jsonl` で追加できます。ローカル処理では締切日、自治体の JSONL、公示の JSONL の順に指定します。自治体の資料がなければ `-` を指定します。公開用の入力に検証専用の資料を混ぜないでください。公示の対象外や未掲載を営業中とは判定できません。

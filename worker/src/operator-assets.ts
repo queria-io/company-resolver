@@ -3,6 +3,10 @@ import { assetFiles, type Files, type IndexEnv } from "./assets";
 import { ApiError } from "./api/errors";
 import {
   osakaObservation,
+  municipalRecord,
+  noticeRecord,
+  type Notice,
+  type Municipal,
   observation,
   operatorIndex,
   type Observation,
@@ -11,6 +15,7 @@ import {
 
 const schema = z.object({
   version: z.string().regex(/^[0-9a-f]{64}$/),
+  credits: z.array(z.string()).optional(),
   dates: z.record(z.string(), z.array(z.iso.date())),
 });
 type Calendar = z.infer<typeof schema>;
@@ -40,7 +45,8 @@ export async function readOperators(files: Files, calendar: Calendar, inputs: Si
     keys.set(bucket, set);
   }
   const rows: Observation[] = [];
-  const municipal: Observation[] = [];
+  const municipal: Municipal[] = [];
+  const notices: Notice[] = [];
   try {
     await Promise.all(
       [...keys].map(async ([bucket, set]) => {
@@ -49,8 +55,16 @@ export async function readOperators(files: Files, calendar: Calendar, inputs: Si
         for (const key of Object.keys(data)) {
           const [code, establishment_number] = key.split("/");
           if (!set.has(establishment_number)) continue;
-          const service_code = code.replace(/^osaka:/, "");
+          const service_code = code.replace(/^(osaka|municipal|notice):/, "");
           for (const row of data[key] ?? []) {
+            if (code.startsWith("notice:")) {
+              notices.push(noticeRecord.parse({ ...row, service_code, establishment_number }));
+              continue;
+            }
+            if (code.startsWith("municipal:")) {
+              municipal.push(municipalRecord.parse({ ...row, service_code, establishment_number }));
+              continue;
+            }
             if (code.startsWith("osaka:")) {
               municipal.push(
                 osakaObservation.parse({ ...row, service_code, establishment_number }),
@@ -67,7 +81,7 @@ export async function readOperators(files: Files, calendar: Calendar, inputs: Si
   } catch {
     throw unavailable();
   }
-  return operatorIndex(rows, calendar.dates, municipal);
+  return operatorIndex(rows, calendar.dates, municipal, notices);
 }
 export async function siteLookup(env: IndexEnv, calendar: Calendar, inputs: SiteInput[]) {
   if (!env.ASSETS) throw unavailable();

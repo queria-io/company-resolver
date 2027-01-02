@@ -339,9 +339,11 @@ app.post("/v1/jobs", async (c) => {
   const ip = c.req.header("cf-connecting-ip");
   const limiter = c.env.JOB_LIMITER;
   const { sourceVersion: version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
+  const calendar = mode === "site" ? await operatorCalendar(c.env) : undefined;
   const job = await createJob(c.env, body, {
     encoding,
-    operatorVersion: mode === "site" ? (await operatorCalendar(c.env)).version : undefined,
+    operatorVersion: calendar?.version,
+    operatorCredits: calendar?.credits,
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
     addressKind,

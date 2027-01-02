@@ -21,7 +21,7 @@ const csv =
   "\n" +
   Object.values({ ...q, as_of: "invalid" }).join(",") +
   "\n";
-function setup() {
+function setup(notice = false) {
   let release = version;
   const assets = new Proxy(env.ASSETS, {
     get(target, key) {
@@ -29,9 +29,27 @@ function setup() {
       return async (request: Request) => {
         const path = new URL(request.url).pathname;
         if (path === "/operators/manifest.json")
-          return Response.json({ version: release, dates: { "65": ["2026-03-31"] } });
+          return Response.json({
+            version: release,
+            credits: notice ? ["市公報"] : [],
+            dates: { "65": ["2026-03-31"] },
+          });
         if (path === "/operators/" + release + "/" + (3456789 % 4096) + ".json")
           return Response.json({
+            ...(notice
+              ? {
+                  "notice:65/0123456789": [
+                    {
+                      action: "closed",
+                      effective_on: "2026-04-01",
+                      published_on: "2026-06-01",
+                      attribution: "市公報",
+                      source_url: "https://example.org/closure",
+                      source_sha256: version,
+                    },
+                  ],
+                }
+              : {}),
             "65/0123456789": [
               {
                 name: q.name,
@@ -131,4 +149,21 @@ it("exposes a related service as evidence, not a confirmed operator", async () =
       legal_entity_number: "9000000000000",
     },
   });
+});
+it("keeps the public notice and provenance in both the HTTP and batch responses", async () => {
+  const { bindings, job } = setup(true);
+  const res = await app.request(path, {}, bindings);
+  expect(await res.json()).toMatchObject({
+    relation: { reason: "notice_review", notice_action: "closed", effective_on: "2026-04-01" },
+    attribution: expect.arrayContaining(["市公報"]),
+  });
+  const task = await job();
+  await processChunk(bindings, task);
+  const url = "/v1/jobs/" + task.id;
+  expect(await (await app.request(url, {}, bindings)).json()).toMatchObject({
+    source: { attribution: expect.stringContaining("市公報") },
+  });
+  const out = await (await app.request(url + "/result", {}, bindings)).text();
+  expect(out).toContain(",notice_review,");
+  expect(out).toContain(",closed,2026-04-01,2026-06-01");
 });

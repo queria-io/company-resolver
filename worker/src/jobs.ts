@@ -68,6 +68,7 @@ export type Job = {
   /** 入力の CSV の見出し */
   header: string[];
   operator_version?: string;
+  operator_credits?: string[];
   name_column: string;
   address_column: string | null;
   /** 住所の種類。すべての行に効く。未指定なら無い */
@@ -154,6 +155,7 @@ class BodyTooLargeError extends CsvError {}
 export type CreateOptions = {
   encoding: string;
   operatorVersion?: string;
+  operatorCredits?: string[];
   nameColumn: string;
   addressColumn?: string;
   addressKind?: AddressKind;
@@ -187,6 +189,7 @@ const readJob = async (
   {
     encoding,
     operatorVersion,
+    operatorCredits,
     nameColumn,
     addressColumn,
     addressKind,
@@ -242,6 +245,7 @@ const readJob = async (
   const job: Job = {
     id,
     operator_version: operatorVersion,
+    operator_credits: operatorCredits,
     created_at: new Date().toISOString(),
     rows: count,
     version,
@@ -367,7 +371,7 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
           HOUJIN_ATTRIBUTION,
           operatorAttribution("65"),
           operatorAttribution("110"),
-          osakaAttribution,
+          ...(job.operator_credits?.length ? job.operator_credits : [osakaAttribution]),
         ].join(" / "),
       }),
       ...(reverseVersion && { reverse_version: reverseVersion }),
@@ -493,9 +497,13 @@ async function restartIfChanged(
   deadLetter = false,
 ) {
   // 再試行後の失敗行は台帳を参照しない。台帳の障害中も元のバージョンで error を記録する。
+  let operatorCredits = job.operator_credits;
   const operatorVersion = job.operator_version
     ? await operatorCalendar(env).then(
-        (c) => c.version,
+        (c) => {
+          operatorCredits = c.credits;
+          return c.version;
+        },
         (error) => {
           if (!deadLetter) throw error;
           return job.operator_version;
@@ -524,6 +532,7 @@ async function restartIfChanged(
       : {
           ...job,
           operator_version: operatorVersion,
+          operator_credits: operatorCredits,
           generation: generation + 1,
           version: manifest.sourceVersion,
           revision: manifest.revision,

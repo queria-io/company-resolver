@@ -32,6 +32,30 @@ export const osakaObservation = observation.extend({
 });
 export const osakaAttribution =
   "大阪府 介護サービス事業所一覧（https://data.bodik.jp/dataset/270008_care_service）を Queria が加工して作成（https://creativecommons.org/licenses/by/4.0/）";
+export const municipalRecord = observation.extend({
+  observed_on: z.iso.date(),
+  published_on: z.iso.date(),
+  attribution: z.string().min(1),
+  precision: z.enum(["month", "day"]),
+  owner_basis: z.enum(["unique_name", "reported_number", "same_city"]),
+});
+export const noticeRecord = siteKey.extend({
+  action: z.enum(["designated", "closed", "suspended", "resumed"]),
+  effective_on: z.iso.date(),
+  published_on: z.iso.date(),
+  attribution: z.string().min(1),
+  source_url: z.url().startsWith("https://"),
+  source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type Notice = z.infer<typeof noticeRecord>;
+export type Municipal = Observation &
+  Partial<
+    Pick<
+      z.infer<typeof municipalRecord>,
+      "published_on" | "attribution" | "precision" | "owner_basis"
+    >
+  >;
+
 export type SiteInput = z.infer<typeof siteInput>;
 export type Observation = z.infer<typeof observation>;
 
@@ -59,7 +83,8 @@ const singleId = (rows: Observation[]) => {
 export function operatorIndex(
   rows: Iterable<Observation>,
   calendar: Record<string, string[]> = {},
-  municipal: Observation[] = [],
+  municipal: Municipal[] = [],
+  notices: Notice[] = [],
 ) {
   const periods = new Map<string, Set<string>>();
   for (const [code, days] of Object.entries(calendar)) periods.set(code, new Set(days));
@@ -73,7 +98,13 @@ export function operatorIndex(
     group.push(row);
     groups.set(id, group);
   }
-  const local = new Map<string, Observation[]>();
+  const changes = new Map<string, Notice[]>();
+  for (const notice of notices) {
+    const list = changes.get(key(notice)) ?? [];
+    list.push(notice);
+    changes.set(key(notice), list);
+  }
+  const local = new Map<string, Municipal[]>();
   for (const row of municipal) {
     const list = local.get(key(row)) ?? [];
     list.push(row);
@@ -117,7 +148,7 @@ export function operatorIndex(
       source_sha256: row.source_sha256,
     };
   };
-  return (q: SiteInput) => {
+  const resolve = (q: SiteInput) => {
     const dates = [...(periods.get(q.service_code) ?? [])]
       .filter((d) => d <= q.as_of)
       .sort()
@@ -145,26 +176,35 @@ export function operatorIndex(
       .sort()
       .flatMap((code) => groups.get(code + "/" + q.establishment_number + "/" + day) ?? []);
     const peerId = singleId(peers);
-    // 自治体の公表前、より新しい主台帳がある場合、次回確認日を過ぎた場合は使わない。
-    if (
-      direct.reason === "missing_site" &&
-      day < "2026-03-01" &&
-      q.as_of >= "2026-03-30" &&
-      q.as_of <= "2026-06-30"
-    ) {
-      const rows = local.get(key(q)) ?? [];
+    if (direct.reason === "missing_site") {
+      const eligible = (local.get(key(q)) ?? []).filter(
+        (r) =>
+          r.observed_on > day &&
+          r.observed_on <= q.as_of &&
+          (r.published_on ?? "2026-03-30") <= q.as_of,
+      );
+      const latest = eligible
+        .map((r) => r.observed_on)
+        .sort()
+        .at(-1);
+      const rows = eligible.filter((r) => r.observed_on === latest);
       const id = singleId(rows);
-      if (id && peers.length && id !== peerId) return direct;
+      if (rows.length && (!id || (peers.length && id !== peerId))) return direct;
       const row = rows.find((r) => r.name && normalizeName(r.name) === normalizeName(q.name));
+      if (rows.length && !row) return direct;
       if (id && row)
         return {
           reason: "municipal" as const,
           observed_on: row.observed_on,
-          next_check_on: "2026-06-30",
+          next_check_on: nextCheck(day),
           legal_entity_number: id,
           corporate_name: row.corporate_name,
           source_url: row.source_url,
           source_sha256: row.source_sha256,
+          owner_basis: row.owner_basis,
+          published_on: row.published_on,
+          precision: row.precision,
+          credit: row.attribution ?? osakaAttribution,
         };
     }
     if (!peerId) return direct;
@@ -187,6 +227,41 @@ export function operatorIndex(
       source_sha256: peer.source_sha256,
     };
   };
+  return (q: SiteInput) => {
+    const candidate = resolve(q);
+    const visible = (changes.get(key(q)) ?? [])
+      .filter((n) => n.effective_on <= q.as_of && n.published_on <= q.as_of)
+      .sort(
+        (a, b) =>
+          b.effective_on.localeCompare(a.effective_on) ||
+          b.published_on.localeCompare(a.published_on) ||
+          a.source_sha256.localeCompare(b.source_sha256),
+      );
+    const latest = visible[0];
+    if (!latest) return candidate;
+    const versions = visible.filter((n) => n.effective_on === latest.effective_on);
+    const action = versions.some((n) => n.action !== latest.action)
+      ? ("conflict" as const)
+      : latest.action;
+    // 再開や指定は法人の同一性を保証しない。新たな公表行を待つ。
+    if (
+      (action === "designated" || action === "resumed") &&
+      "legal_entity_number" in candidate &&
+      candidate.legal_entity_number &&
+      candidate.observed_on &&
+      candidate.observed_on >= latest.effective_on
+    )
+      return candidate;
+    return {
+      reason: "notice_review" as const,
+      notice_action: action,
+      effective_on: latest.effective_on,
+      published_on: latest.published_on,
+      source_url: latest.source_url,
+      source_sha256: latest.source_sha256,
+      credit: [...new Set(versions.map((n) => n.attribution))].join(" / "),
+    };
+  };
 }
 
 export type OperatorIndex = ReturnType<typeof operatorIndex>;
@@ -197,7 +272,7 @@ export async function matchSite(
   lookup: OperatorIndex,
   byName: (input: Input) => Promise<Answer>,
 ) {
-  const relation = lookup(q);
+  const { credit, ...relation } = { credit: undefined as string | undefined, ...lookup(q) };
   const names = await byName({ name: q.name, address: q.address, address_kind: "site", limit: 5 });
   const ids = names.results.map((r) => r.legal_entity_number);
   const operator = "legal_entity_number" in relation ? relation.legal_entity_number : null;
@@ -214,7 +289,7 @@ export async function matchSite(
     attribution: [
       operatorAttribution(q.service_code),
       HOUJIN_ATTRIBUTION,
-      ...(relation.reason === "municipal" ? [osakaAttribution] : []),
+      ...(credit ? [credit] : []),
     ],
   };
 }

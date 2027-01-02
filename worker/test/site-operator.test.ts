@@ -179,3 +179,67 @@ it("requires consistent same-period evidence from the same system for related se
     "identity_conflict",
   );
 });
+
+it("honours both notice dates, keeps only name results and never infers an operator from reopening", async () => {
+  const fact = {
+    ...q,
+    action: "closed" as const,
+    effective_on: "2026-05-01",
+    published_on: "2026-04-01",
+    source_url: row.source_url,
+    source_sha256: row.source_sha256,
+    attribution: "市公報",
+  };
+  const index = operatorIndex([row], {}, [], [fact]);
+  expect(index({ ...q, as_of: "2026-04-30" }).reason).toBe("prior");
+  const result = await matchSite(q, index, async () => names);
+  expect(result.candidates).toEqual([next.legal_entity_number]);
+  expect(result.relation).toMatchObject({
+    reason: "notice_review",
+    notice_action: "closed",
+    effective_on: fact.effective_on,
+  });
+  expect(result.relation).not.toHaveProperty("legal_entity_number");
+  expect(result.attribution).toContain("市公報");
+  const resumed = {
+    ...fact,
+    action: "resumed" as const,
+    published_on: "2026-07-01",
+    effective_on: "2026-06-01",
+  };
+  const reopen = operatorIndex([row, next], {}, [], [fact, resumed]);
+  expect(reopen({ ...q, as_of: "2026-06-30" })).toMatchObject({ notice_action: "closed" });
+  expect(reopen({ ...q, as_of: "2026-07-01" })).toMatchObject({ notice_action: "resumed" });
+  expect(reopen(q).reason).toBe("observed");
+  expect(operatorIndex([row], {}, [], [fact, { ...fact, action: "designated" }])(q)).toMatchObject({
+    notice_action: "conflict",
+  });
+  expect(operatorIndex([row], {}, [], [{ ...fact, service_code: "63" }])(q).reason).toBe("prior");
+});
+
+it("selects the latest eligible local listing and stops on conflicting reports", () => {
+  const query = { ...q, service_code: "110", as_of: "2026-12-20" };
+  const earlier = {
+    ...row,
+    service_code: "110",
+    observed_on: "2026-10-01",
+    published_on: "2026-10-15",
+    owner_basis: "unique_name" as const,
+  };
+  const latest = {
+    ...earlier,
+    observed_on: "2026-12-01",
+    published_on: "2026-12-08",
+    owner_basis: "same_city" as const,
+  };
+  const calendar = { "110": ["2026-06-30"] };
+  const index = operatorIndex([], calendar, [latest, earlier]);
+  expect(index({ ...query, as_of: "2026-12-07" })).toMatchObject({ owner_basis: "unique_name" });
+  expect(index(query)).toMatchObject({ owner_basis: "same_city", next_check_on: "2026-12-31" });
+  expect(
+    operatorIndex([], calendar, [
+      latest,
+      { ...latest, legal_entity_number: next.legal_entity_number },
+    ])(query).reason,
+  ).toBe("missing_site");
+});

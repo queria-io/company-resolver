@@ -125,6 +125,7 @@ pnpm --silent match:sites operators.parquet sites.jsonl public > candidates.json
 
 ### 主な台帳で運営法人を確認できないとき
 
-- `municipal` は、介護の主な台帳にその事業所がなく、[大阪府の補助資料](worker/README.md#大阪府の台帳を加える場合)で事業所番号、サービスと事業所名が一致した場合の候補です。2026年3月30日から6月30日までの照合で、3月1日より古い主な台帳を使う場合に限ります。ローカル処理では照合用の台帳の締切日の後に osaka.jsonl のパスを指定します。
+- `municipal` は、介護の主な台帳に掲載がなく、[自治体の資料](worker/README.md#複数地域と同名法人を照合する)で事業所番号・名称・サービスが一致した場合の候補です。主な台帳より新しく照合日までに公表された資料を、次の確認日まで使います。`owner_basis` は記載番号と商号の照合（reported_number）、商号が一意（unique_name）、同名法人のうち本店の市区町村が一致（same_city）を区別します。
+- `notice_review` は、当該サービスの公示により台帳から法人を補わなかったことを示します。廃止・休止と同日競合を保留し、指定・再開後は有効な公表行を確認できるまで運営法人を引き継ぎません。名称検索の結果には以前の法人も含まれ得ます。`notice_action`、異動日（effective_on）、公表日（published_on）、原典を確認してください。
 - `related_service` は同じ制度・時点・事業所番号の別サービスで、法人番号がすべて有効かつ一意で、名称か住所が一致した場合の候補です。参照したサービスは HTTP では relation.supporting_service_code、CSV では supporting_service_code で確認できます。
-- どちらも運営の確認や変更通知の根拠には使いません。法人番号が競合する場合は補完を見送ります。
+- municipal と related_service の推定は、運営法人の確定や法人番号の変更通知には使いません。法人番号が競合する場合は補完を見送ります。
