@@ -141,7 +141,7 @@ export const apiApp = <E extends Env & { Bindings: ApiBindings }>(
     // Hono throws 400 when the body is not JSON, before validation
     if (err instanceof HTTPException && err.status === 400)
       return fail("invalid_request", "Cannot read the request body as JSON");
-    console.error(err);
+    console.error(err instanceof Unavailable ? "api: data unavailable" : "api: internal error");
     return fail("internal", err instanceof Unavailable ? "Cannot read the data" : "Server error");
   });
   app.notFound(() => fail("not_found", "No such endpoint"));

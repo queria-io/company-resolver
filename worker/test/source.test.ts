@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { r2Store } from "../src/snapshot";
@@ -9,16 +10,21 @@ const ID = "019a3c4e-7b21-7f3a-9c55-2f0d8e1a4b6c";
 /** prefix の下に、1 つのバージョンを公開した FDL のデータセットを置いた R2 */
 const dataset = (prefix: string, ...tableFiles: object[]): StoreAt => {
   const path = `commits/${ID}.json`;
+  const manifest = JSON.stringify({
+    $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
+    "fdl:id": "01900000-0000-7000-8000-000000000001",
+    name: "company_resolver",
+    "fdl:commit": ID,
+    created: "2026-12-25T00:00:00Z",
+    resources: [{ name: "reverse.securities", "fdl:files": tableFiles }],
+  });
+  const hash = "sha256:" + createHash("sha256").update(manifest).digest("hex");
   const files: Record<string, string> = {
     [`${prefix}datapackage.json`]: JSON.stringify({
-      resources: [{ path, "fdl:version": "1.0.0", "fdl:commit": ID }],
+      name: "company_resolver",
+      resources: [{ path, hash, "fdl:version": "1.0.0", "fdl:commit": ID }],
     }),
-    [prefix + path]: JSON.stringify({
-      $schema: "https://fdl.queria.io/profiles/2/datapackage.json",
-      "fdl:commit": ID,
-      created: "2026-12-25T00:00:00Z",
-      resources: [{ name: "reverse.securities", "fdl:files": tableFiles }],
-    }),
+    [prefix + path]: manifest,
   };
   const bucket = {
     get: async (key: string) => (key in files ? new Response(files[key]) : null),
