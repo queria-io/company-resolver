@@ -42,6 +42,26 @@ def receive(db, secret, timestamp, signature, key, body):
             "INSERT INTO inbox VALUES (?,?) ON CONFLICT(id) DO NOTHING", (key, body)
         ).rowcount:
             return False
+        if event["type"] in ("operator_number_changed", "operator_review"):
+            # Preserve late arrivals in inbox without reverting the latest observation.
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS operator_notifications(
+                code TEXT, number TEXT, observed_on TEXT, data TEXT NOT NULL,
+                PRIMARY KEY(code, number))"""
+            )
+            db.execute(
+                """INSERT INTO operator_notifications VALUES (?,?,?,?)
+                   ON CONFLICT(code,number) DO UPDATE SET
+                   data=excluded.data, observed_on=excluded.observed_on
+                   WHERE excluded.observed_on > operator_notifications.observed_on""",
+                (
+                    event["service_code"],
+                    event["establishment_number"],
+                    event["after"]["observed_on"],
+                    json.dumps(event["after"], ensure_ascii=False),
+                ),
+            )
+            return True
         db.execute(
             "INSERT INTO companies VALUES (?,?) ON CONFLICT(number) DO UPDATE SET data=excluded.data",
             (

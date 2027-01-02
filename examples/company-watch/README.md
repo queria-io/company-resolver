@@ -74,3 +74,23 @@ applied = receive(
 タイムアウトや 2xx 以外の応答で送信処理は停止します。転送先は追いません。次の `deliver` で未送信の先頭から同じ ID で再送します。受信側で確定後に通信が途切れると同じ通知が再度届きます。
 
 出典は[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)のデータを Queria が加工した `houjin_bangou.legal_entities.legal_entity_numbers` と `houjin_bangou.legal_entities.legal_entity_number_changes` です。法人番号システム Web-API 機能を利用して取得した情報を含みます。内容は国税庁が保証するものではありません。
+
+## 事業所の運営法人番号を確認する
+
+`operators.py` と `watch.py` を同じディレクトリに置きます。手元に[運営法人の履歴](https://github.com/queria-io/dataset-mhlw/pull/67)を Parquet で用意します。介護の `mhlw.long_term_care.establishment_operators` と障害福祉の `mhlw.disability_welfare.establishment_operators` は、それぞれ専用の監視リストと DB で扱ってください。全事業所を含む公表日ごとの履歴を使用します。特定の事業所だけに絞ったファイルでは欠落を判定できません。
+
+```sh
+printf '%s\n' 'service_code,establishment_number' '65,0012345678' > sites.csv
+uv run operators.py --db sites.sqlite sites.csv operators.parquet
+uv run watch.py --db sites.sqlite events
+```
+
+- サービスコードは障害福祉が2桁、介護が3桁です。事業所番号は先頭のゼロや途中の英字を含む10文字です。毎回リスト全体を渡します。外した事業所の通知履歴と未送信分は残ります。
+- 初回と新規追加時は最新の公表日を記録します。追加時に過去の公表日から順に比較するには `--replay` を付けます。公表データが更新されたら、前回の基準日を含む新しい履歴で同じコマンドを再実行します。出力は追加通知数です。
+- 同じサービスコードと事業所番号で、連続する公表日にそれぞれ一意の有効な番号があり、番号が異なるときに `operator_number_changed` を記録します。同じ番号の重複はまとめます。番号は桁数と検査用数字で確認します。
+- 未掲載の `missing`、番号が無効または空の `invalid`、有効と無効の混在や複数番号の `conflict`、番号が一意の `reported` の間で状態が変化すると `operator_review` を記録します。前後の `observed_on`、原票の URL と SHA-256 を確認してください。原票の訂正や番号の再利用もあり、実際の運営法人の交代、交代日、廃止を断定できません。
+- 最新期にサービス全体がないとき、途中の半期が欠けたとき、前回の基準日が見つからないとき、前回分の状態や番号が修正されたときは更新を止めます。欠けた履歴を復元するか、訂正を確認してから別の DB で再開してください。前回より古い公表日の遡及修正は検出しません。
+
+通知は上記と同じ手順で、送信するときだけ `uv run watch.py --db sites.sqlite deliver` を実行します。通知 ID は表名・サービスコード・事業所番号・変更後の基準日から作ります。受信例は `operator_notifications` に最後に通知された公表値を保存します。遅れて届いた以前の通知は `inbox` だけに残します。
+
+出典は[障害福祉サービス等情報公表システム](https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/)（[利用規約](https://www.wam.go.jp/content/wamnet/pcpub/syogai/shofukupubsys/shofukupubsys02.html)）と[厚生労働省の介護サービス情報公表システム](https://www.mhlw.go.jp/stf/kaigo-kouhyou_opendata.html)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）です。Queria が公表データを抽出・加工し、比較した結果です。
