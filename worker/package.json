@@ -14,6 +14,7 @@
     "index:stg": "SDB_HOST=r2 sdb deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "match:sites": "node --import tsx scripts/match-sites.ts",
     "check": "oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt ."
   },

@@ -1,0 +1,134 @@
+import { z } from "zod";
+import { normalizeAddress, nfkc } from "./normalize";
+import type { Answer, Input } from "./forward";
+import { HOUJIN_ATTRIBUTION } from "./attribution";
+
+const siteKey = z.object({
+  service_code: z.string().regex(/^\d{2,3}$/),
+  establishment_number: z.string().regex(/^[0-9A-Za-z]{10}$/),
+});
+
+export const siteInput = siteKey.extend({
+  as_of: z.iso.date(),
+  name: z.string().trim().min(1).max(200),
+  address: z.string().trim().min(1).max(200),
+});
+
+export const observation = siteKey.extend({
+  observed_on: z.iso.date().refine((day) => /-(03-31|06-30|09-30|12-31)$/.test(day)),
+  name: z.string().nullable(),
+  address: z.string().nullable(),
+  legal_entity_number: z.string().nullable(),
+  corporate_name: z.string().nullable(),
+  source_url: z.url().startsWith("https://"),
+  source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type SiteInput = z.infer<typeof siteInput>;
+export type Observation = z.infer<typeof observation>;
+
+const valid = (id: string | null) => {
+  if (!id || !/^[1-9][0-9]{12}$/.test(id)) return false;
+  const sum = Array.from(id.slice(1)).reduce((s, digit, i) => s + Number(digit) * (2 - (i % 2)), 0);
+  return Number(id[0]) === 9 - (sum % 9);
+};
+
+const normalizeName = (s: string) => nfkc(s).replace(/\s/g, "");
+const key = (r: Pick<SiteInput, "service_code" | "establishment_number">) =>
+  r.service_code + "/" + r.establishment_number;
+
+// 公表日の翌期末を超えて古い関係を使わない。運営の終了日とは異なる。
+function nextCheck(day: string) {
+  const [year, month] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month + 6, 0)).toISOString().slice(0, 10);
+}
+
+const singleId = (rows: Observation[]) => {
+  const ids = new Set(rows.map((r) => r.legal_entity_number));
+  return ids.size === 1 && valid(rows[0].legal_entity_number) ? rows[0].legal_entity_number : null;
+};
+
+export function operatorIndex(rows: Iterable<Observation>) {
+  const periods = new Map<string, Set<string>>();
+  const groups = new Map<string, Observation[]>();
+  for (const row of rows) {
+    const dates = periods.get(row.service_code) ?? new Set<string>();
+    dates.add(row.observed_on);
+    periods.set(row.service_code, dates);
+    const id = key(row) + "/" + row.observed_on;
+    const group = groups.get(id) ?? [];
+    group.push(row);
+    groups.set(id, group);
+  }
+  return (q: SiteInput) => {
+    const dates = [...(periods.get(q.service_code) ?? [])]
+      .filter((d) => d <= q.as_of)
+      .sort()
+      .reverse();
+    const day = dates[0];
+    if (!day) return { reason: "no_snapshot" as const };
+    const evidence = { observed_on: day, next_check_on: nextCheck(day) };
+    if (q.as_of > evidence.next_check_on) return { ...evidence, reason: "stale" as const };
+    const at = (date: string) => groups.get(key(q) + "/" + date) ?? [];
+    const current = at(day);
+    if (!current.length) return { ...evidence, reason: "missing_site" as const };
+    const id = singleId(current);
+    if (!id)
+      return {
+        ...evidence,
+        reason: current.length > 1 ? ("unresolved_rows" as const) : ("invalid_number" as const),
+      };
+    // 同じ行で事業所名か所在地を裏付ける。番号の再利用を名前と住所の両方が違うときに疑う。
+    const row = current.find(
+      (r) =>
+        (r.name && normalizeName(r.name) === normalizeName(q.name)) ||
+        (r.address &&
+          normalizeAddress(q.address) &&
+          normalizeAddress(r.address) === normalizeAddress(q.address)),
+    );
+    if (!row) return { ...evidence, reason: "identity_conflict" as const };
+    const observed_dates = [day];
+    for (const date of dates.slice(1)) {
+      if (nextCheck(date) !== observed_dates.at(-1) || singleId(at(date)) !== id) break;
+      observed_dates.push(date);
+    }
+    return {
+      ...evidence,
+      observed_dates,
+      reason: day === q.as_of ? ("observed" as const) : ("prior" as const),
+      legal_entity_number: id,
+      corporate_name: row.corporate_name,
+      source_url: row.source_url,
+      source_sha256: row.source_sha256,
+    };
+  };
+}
+
+export type OperatorIndex = ReturnType<typeof operatorIndex>;
+
+// 事業所の用途では商号検索の matched を運営主体の確定と混同しない。
+export async function matchSite(
+  q: SiteInput,
+  lookup: OperatorIndex,
+  byName: (input: Input) => Promise<Answer>,
+) {
+  const relation = lookup(q);
+  const names = await byName({ name: q.name, address: q.address, address_kind: "site", limit: 5 });
+  const ids = names.results.map((r) => r.legal_entity_number);
+  const operator = "legal_entity_number" in relation ? relation.legal_entity_number : null;
+  const conflict = !!operator && names.status === "matched" && ids[0] !== operator;
+  const candidates = operator
+    ? [operator, ...ids.filter((id) => id !== operator)].slice(0, 5)
+    : ids;
+  const attribution =
+    q.service_code.length === 2
+      ? "障害福祉サービス等情報公表システム（https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/）をもとに Queria が加工して作成（PDL 1.0）"
+      : "厚生労働省 介護サービス情報公表システム（https://www.mhlw.go.jp/stf/kaigo-kouhyou_opendata.html）から抽出し Queria が加工して作成（https://creativecommons.org/licenses/by/4.0/）";
+  return {
+    status: candidates.length ? "candidates" : "not_found",
+    candidates,
+    relation,
+    conflict,
+    name_search: names,
+    attribution: [attribution, HOUJIN_ATTRIBUTION],
+  };
+}

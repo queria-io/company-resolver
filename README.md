@@ -89,6 +89,26 @@ pnpm self-host
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - API キーの照合は行いません。回数の上限は一括照合（`/v1/forward/batch`）と CSV の照合（`/v1/jobs`）の IP ごとの上限だけです。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 
+## 事業所番号から運営法人の候補を調べる
+
+介護・障害福祉の事業所を一括で照合するときは、`worker/` で手元の法人名索引と運営法人の履歴を使えます。通常の HTTP API は従来どおりです。
+
+1. [開発手順](CONTRIBUTING.md)の `pnpm install` と `pnpm build:data` で依存関係と法人名索引を用意します。
+2. [事業所と運営法人の履歴](https://github.com/queria-io/dataset-mhlw/pull/67)の `mhlw.long_term_care.establishment_operators` または `mhlw.disability_welfare.establishment_operators` を全列、時点ごとに全事業所を含む Parquet として用意します。複数のファイルに分かれている場合は、同じ表の全ファイルを指すパターンを引用符で囲んで指定します。
+3. 入力の JSONL に原票のサービスコード、事業所番号、照合日、事業所名、事業所住所を記載します。番号には先頭のゼロや英字があるので文字列で渡します。
+
+```json
+{"service_code":"65","establishment_number":"0123456789","as_of":"2026-09-30","name":"○○事業所","address":"○○市中央"}
+```
+
+```sh
+pnpm --silent match:sites operators.parquet sites.jsonl public > candidates.jsonl
+```
+
+結果の `candidates` は法人番号を最大5件含みます。`relation` は原票を確認した時点と根拠、`name_search` は事業所名で照合した結果です。後者の `matched` はその名称での照合結果です。運営法人は自動確定しません。`conflict` が真なら台帳の候補と名称の確定先が異なります。原票で運営主体と時点を確認してください。
+
+`relation.observed_dates` は同じ法人番号を確認した連続する公表日を新しい順に並べています。`next_check_on` は次に確認すべき日です。運営の開始日・終了日や公表日の間の継続は分かりません。結果を再利用するときは `attribution` の出典・加工表示と利用条件も引き継いでください。
+
 ## 開発
 
 テストの実行、手元で API を動かす方法、開発への参加の手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
