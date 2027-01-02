@@ -1,3 +1,5 @@
+import { matchSite, siteInput } from "./site-operator";
+import { operatorCalendar, siteLookup } from "./operator-assets";
 import { publishedFile } from "./published";
 // 法人名寄せ API。正引きは企業名 (と住所) から法人番号の候補を、逆引きは法人番号から法人を、候補の検索は商号の
 // 途中までの入力から前方一致する法人を返す。照合の規則は DESIGN.md
@@ -170,6 +172,25 @@ const assetHeaders = (c: Context<AppEnv>, log: AssetLog) => {
 const logKind = (via: "single" | "batch") => (kind: QueryKind) =>
   console.log(JSON.stringify({ forward: true, via, ...kind }));
 
+app.get("/v1/establishments/resolve", async (c) => {
+  const params = new URL(c.req.url).searchParams;
+  rejectUnknown(params, Object.keys(siteInput.shape));
+  const parsed = siteInput.safeParse(c.req.query());
+  if (!parsed.success || Object.keys(siteInput.shape).some((k) => params.getAll(k).length !== 1))
+    return fail(
+      "invalid_request",
+      "Pass service_code, establishment_number, as_of (YYYY-MM-DD), name and address once each",
+    );
+  const calendar = await operatorCalendar(c.env);
+  const lookup = await siteLookup(c.env, calendar, [parsed.data]);
+  const { read, log, version, finish } = await assets(c.env, "single");
+  const cities = await loadCities(read);
+  const result = await matchSite(parsed.data, lookup, (input) => forward(read, cities, input));
+  finish();
+  assetHeaders(c, log);
+  return c.json({ ...result, operator_version: calendar.version, version });
+});
+
 app.get("/v1/forward", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, forwardParams);
   const input = inputOf(
@@ -286,6 +307,7 @@ const JOB_ERROR_CODE = {
 app.post("/v1/jobs", async (c) => {
   rejectUnknown(new URL(c.req.url).searchParams, [
     "encoding",
+    "mode",
     "name_column",
     "address_column",
     "address_kind",
@@ -294,6 +316,14 @@ app.post("/v1/jobs", async (c) => {
   if (c.env.KEYS && tierOf(c) !== "pro") {
     return errorResponse(new ApiError("pro_required", "CSV jobs need a Pro API key", 403));
   }
+  const mode = c.req.query("mode");
+  if (
+    mode !== undefined &&
+    (mode !== "site" ||
+      c.req.query("address_kind") !== undefined ||
+      c.req.queries("mode")?.length !== 1)
+  )
+    return fail("invalid_request", "Use mode=site without address_kind");
   const length = Number(c.req.header("content-length") ?? 0);
   if (length > MAX_JOB_BODY_BYTES) return fail("payload_too_large", "The CSV is too large");
   const encoding = c.req.query("encoding") ?? "utf-8";
@@ -311,6 +341,7 @@ app.post("/v1/jobs", async (c) => {
   const { sourceVersion: version, revision } = await loadIndex(indexFiles(c.env), { latest: true });
   const job = await createJob(c.env, body, {
     encoding,
+    operatorVersion: mode === "site" ? (await operatorCalendar(c.env)).version : undefined,
     nameColumn: c.req.query("name_column") ?? "name",
     addressColumn: c.req.query("address_column"),
     addressKind,
@@ -401,6 +432,7 @@ app.get("/v1/securities/:code{.+}", async (c) => {
 
 // 経路はあるが、メソッドが違う
 for (const [path, allow] of [
+  ["/v1/establishments/resolve", "GET"],
   ["/v1/forward", "GET"],
   ["/v1/forward/batch", "GET, POST"],
   ["/v1/autocomplete", "GET"],

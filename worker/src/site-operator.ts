@@ -5,7 +5,7 @@ import { HOUJIN_ATTRIBUTION } from "./attribution";
 
 const siteKey = z.object({
   service_code: z.string().regex(/^\d{2,3}$/),
-  establishment_number: z.string().regex(/^[0-9A-Za-z]{10}$/),
+  establishment_number: z.string().regex(/^[0-9]{2}[0-9A-Z][0-9]{7}$/),
 });
 
 export const siteInput = siteKey.extend({
@@ -47,8 +47,12 @@ const singleId = (rows: Observation[]) => {
   return ids.size === 1 && valid(rows[0].legal_entity_number) ? rows[0].legal_entity_number : null;
 };
 
-export function operatorIndex(rows: Iterable<Observation>) {
+export function operatorIndex(
+  rows: Iterable<Observation>,
+  calendar: Record<string, string[]> = {},
+) {
   const periods = new Map<string, Set<string>>();
+  for (const [code, days] of Object.entries(calendar)) periods.set(code, new Set(days));
   const groups = new Map<string, Observation[]>();
   for (const row of rows) {
     const dates = periods.get(row.service_code) ?? new Set<string>();
@@ -119,16 +123,17 @@ export async function matchSite(
   const candidates = operator
     ? [operator, ...ids.filter((id) => id !== operator)].slice(0, 5)
     : ids;
-  const attribution =
-    q.service_code.length === 2
-      ? "障害福祉サービス等情報公表システム（https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/）をもとに Queria が加工して作成（PDL 1.0）"
-      : "厚生労働省 介護サービス情報公表システム（https://www.mhlw.go.jp/stf/kaigo-kouhyou_opendata.html）から抽出し Queria が加工して作成（https://creativecommons.org/licenses/by/4.0/）";
   return {
     status: candidates.length ? "candidates" : "not_found",
     candidates,
     relation,
     conflict,
     name_search: names,
-    attribution: [attribution, HOUJIN_ATTRIBUTION],
+    attribution: [operatorAttribution(q.service_code), HOUJIN_ATTRIBUTION],
   };
 }
+
+export const operatorAttribution = (code: string) =>
+  code.length === 2
+    ? "障害福祉サービス等情報公表システム（https://www.wam.go.jp/content/wamnet/pcpub/top/sfkopendata/）をもとに Queria が加工して作成（PDL 1.0）"
+    : "厚生労働省 介護サービス情報公表システム（https://www.mhlw.go.jp/stf/kaigo-kouhyou_opendata.html）から抽出し Queria が加工して作成（https://creativecommons.org/licenses/by/4.0/）";

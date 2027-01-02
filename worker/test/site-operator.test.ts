@@ -44,8 +44,8 @@ const names: Answer = {
 };
 it("keeps codes as strings, including letters and leading zeroes, and drops the label", () => {
   expect(q).not.toHaveProperty("truth");
-  expect(siteInput.parse({ ...q, establishment_number: "01234A6789" }).establishment_number).toBe(
-    "01234A6789",
+  expect(siteInput.parse({ ...q, establishment_number: "01A3456789" }).establishment_number).toBe(
+    "01A3456789",
   );
   expect(siteInput.safeParse({ ...q, establishment_number: 1234567890 }).success).toBe(false);
   expect(siteInput.safeParse({ ...q, as_of: "2026-02-29" }).success).toBe(false);

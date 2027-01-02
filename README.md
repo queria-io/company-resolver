@@ -91,7 +91,7 @@ pnpm self-host
 
 ## 事業所番号から運営法人の候補を調べる
 
-介護・障害福祉の事業所を一括で照合するときは、`worker/` で手元の法人名索引と運営法人の履歴を使えます。通常の HTTP API は従来どおりです。
+介護・障害福祉の事業所を一括で照合するときは、`worker/` で手元の法人名索引と運営法人の履歴を使えます。
 
 1. [開発手順](CONTRIBUTING.md)の `pnpm install` と `pnpm build:data` で依存関係と法人名索引を用意します。
 2. [事業所と運営法人の履歴](https://github.com/queria-io/dataset-mhlw/pull/67)の `mhlw.long_term_care.establishment_operators` または `mhlw.disability_welfare.establishment_operators` を全列、時点ごとに全事業所を含む Parquet として用意します。複数のファイルに分かれている場合は、同じ表の全ファイルを指すパターンを引用符で囲んで指定します。
@@ -108,6 +108,12 @@ pnpm --silent match:sites operators.parquet sites.jsonl public > candidates.json
 結果の `candidates` は法人番号を最大5件含みます。`relation` は原票を確認した時点と根拠、`name_search` は事業所名で照合した結果です。後者の `matched` はその名称での照合結果です。運営法人は自動確定しません。`conflict` が真なら台帳の候補と名称の確定先が異なります。原票で運営主体と時点を確認してください。
 
 `relation.observed_dates` は同じ法人番号を確認した連続する公表日を新しい順に並べています。`next_check_on` は次に確認すべき日です。運営の開始日・終了日や公表日の間の継続は分かりません。結果を再利用するときは `attribution` の出典・加工表示と利用条件も引き継いでください。
+
+### HTTP と CSV で照合する
+
+[Worker の準備](worker/README.md#運営法人の履歴を用意する)後、`GET /v1/establishments/resolve` に上記5項目をクエリで1回ずつ指定します。応答の `operator_version` は履歴のバージョンです。照合日は必須です。入力を URL に残したくない場合はローカル処理を利用してください。
+
+`POST /v1/jobs?mode=site` には同じ5項目を見出しにした CSV を送ります。結果は候補の先頭、名称検索の先頭、照合の根拠、競合の有無を別々の列で返します。番号は文字列として読み込んでください。入力不備は行ごとに `invalid` になります。通常のジョブと同じ方法で結果を取得できます。
 
 ## 開発
 
