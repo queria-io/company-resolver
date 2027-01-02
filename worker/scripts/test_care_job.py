@@ -136,6 +136,8 @@ class RefreshTest(unittest.TestCase):
             registry=None,
             force_inventory=False,
             quiet=True,
+            pending=False,
+            kobe_candidates=None,
         )
         prior, _ = self.pull()
         care_job.write_json(self.root / (CODE + ".json"), prior)
@@ -165,3 +167,92 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(
                 len((self.root / "runs.jsonl").read_text().splitlines()), 2
             )
+
+
+class PendingAudit(unittest.TestCase):
+    def test_never_matches_or_refetches_early(self):
+        from pending_care import check_pending
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("pending_care.PENDING", {CODE: ()}),
+            patch("pending_care.inspect_list") as load,
+        ):
+            root = Path(tmp)
+            load.return_value = {"rows": 1}
+            self.assertEqual(check_pending(root, TODAY), ([CODE], {}))
+            self.assertEqual(check_pending(root, TODAY + timedelta(days=29)), ([], {}))
+            self.assertEqual(load.call_count, 1)
+            load.side_effect = ValueError("license")
+            self.assertIn(CODE, check_pending(root, TODAY + timedelta(days=30))[1])
+            self.assertEqual(
+                care_job.read(root / "pending.json")[CODE]["verified_on"], str(TODAY)
+            )
+            load.side_effect = None
+            load.return_value = {"rows": 2}
+            self.assertEqual(
+                check_pending(root, TODAY + timedelta(days=31)), ([CODE], {})
+            )
+
+    def test_checks_digit_and_license_without_retaining_identifiers(self):
+        from pending_care import PENDING, inspect_list
+
+        code = "072079"
+        name, slug, uid, _ = PENDING[code]
+        resource = {
+            "id": "a",
+            "format": "CSV",
+            "name": "sample",
+            "url": f"https://data.bodik.jp/dataset/{uid}/resource/a/download/a.csv",
+        }
+        package = {
+            "success": True,
+            "result": {
+                "name": slug,
+                "id": uid,
+                "organization": {"title": name},
+                "license_id": "cc-by-40-intl",
+                "license_url": CC,
+                "resources": [resource],
+            },
+        }
+
+        def get(url):
+            if url == resource["url"]:
+                return "事業所番号,法人の名称,法人番号\n0700000001,例,9000000000000\n0700000002,例,8000000000000\n".encode()
+            return json.dumps(package).encode()
+
+        result = inspect_list(code, get)
+        self.assertEqual(result["invalid_number_rows"], [2])
+        self.assertNotIn("0700000001", str(result))
+        package["result"]["license_id"] = "other"
+        with self.assertRaisesRegex(ValueError, "license"):
+            inspect_list(code, get)
+
+    def test_reviewed_issue_is_not_citywide_coverage(self):
+        data = {
+            "as_of": str(TODAY),
+            "regions": {
+                "281000": {
+                    "name": "神戸市",
+                    "kind": "designated_city",
+                    "prefecture_code": "280003",
+                    "status": "not_found",
+                    "checked": True,
+                    "stale": False,
+                    "rows": 0,
+                    "conformance": None,
+                }
+            },
+        }
+
+        def status(errors):
+            out = care_job.coverage(
+                data, {}, {}, {}, errors, TODAY, kobe={"actions": {"designated": 11}}
+            )
+            return next(csv.DictReader(io.StringIO(out.decode("utf-8-sig"))))[
+                "welfare_notice_status"
+            ]
+
+        self.assertEqual(status({}), "reviewed_issue")
+        self.assertEqual(status({"kobe": "changed"}), "review")

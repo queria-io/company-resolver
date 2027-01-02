@@ -23,7 +23,7 @@ cron の例。PATH に uvx、curl、pdftotext を含める。日次は1回。--q
 
 - 台帳は毎日 CKAN の提供者、データセット、ライセンス、配布先、基準日を照合する。変更時と最終検査から7日経過時に原票を取得し SHA-256 を比較する。堺市は[月初の一覧](https://www.city.sakai.lg.jp/kenko/fukushikaigo/koreishafukushi/jigyo/jigyosha/jigyojouho.html)3種が同じ月になるまで待つ。岐阜県は当月の更新自治体のみを採用し、月末を照合日とする。公開日にはリソースの最終更新日、空なら作成日を使う。
 - 最新版の台帳を組み合わせて operators.jsonl を作る。候補には台帳の法人番号との一致、法人名の一意性、同名法人の本店所在地による推定の区別がある。ファイルと入力情報が同じなら再照合しない。法人番号履歴だけの訂正や変換処理の変更を反映するときは --force を使う。検証で --registry を使う場合も、差し替え時は --force を付け、照合日までを含む local-names.sql の結果を渡す。
-- 公示は大阪市の当年度の新着号にある指定障害福祉サービスの指定・廃止が対象。休止・再開、既読号の差替え、撤回は拾えない。通知キューへの登録は公報取得ディレクトリの OSAKA.md に従う。
+- 公示は大阪市の当年度の新着号にある指定障害福祉サービスの指定・廃止が対象。休止・再開、行政処分による指定取消しは対象外。週次監査で既読号の変更を検知した場合は OSAKA.md に従い手動で確認する。通知キューへの登録は公報取得ディレクトリの OSAKA.md に従う。
 - 終了コード0と当日分の summary.json を確認し、build-operators.py の --municipal に operators.jsonl、--notices に notices/ 以下の summary.json が指す data_file を渡す。候補の行数は事業所数、正解数、実際の承継数とは異なる。
 
 ## 例外の確認
@@ -47,3 +47,18 @@ coverage.csv のコードは先頭ゼロを含む6桁の文字列で読む。総
 - [大阪府](https://data.bodik.jp/dataset/270008_care_service)、[堺市](https://data.bodik.jp/dataset/271403_sakai_kyotakuservice)、[豊中市](https://data.bodik.jp/dataset/272035_care_service)、[南風原町](https://data.bodik.jp/dataset/473502_care_service)、[岐阜県](https://gifu-opendata.pref.gifu.lg.jp/dataset/c11178-005)の介護事業所一覧。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) に従い商用利用・加工・再配布時は出典、ライセンス、改変を表示する。[岐阜県の利用条件](https://www.pref.gifu.lg.jp/uploaded/attachment/467216.pdf)も確認する。
 - [大阪市公報](https://www.city.osaka.lg.jp/koho/Curr.html)は[大阪市の利用条件](https://www.city.osaka.lg.jp/main/site_policy/0000000124.html)に基づき出典と加工を表示する。対象は公示の事実のみ。
 - [総務省の自治体コード](https://www.soumu.go.jp/denshijiti/code.html)は[総務省の利用条件](https://www.soumu.go.jp/menu_kyotsuu/policy/tyosaku.html)、法人番号履歴は[国税庁の利用条件](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)に従い、商用利用・加工・再配布時も出典と加工を記す。全国集計は運用確認用。個別台帳の再利用許諾を示すものではない。
+
+## 基準日の確認待ちと確認済み公報の追加
+
+```sh
+python3 worker/scripts/care_job.py "$HOME/.local/state/care" --watch examples/company-watch --pending --kobe-candidates "$HOME/.local/state/care/kobe-candidates.json" --quiet
+```
+
+--pending を指定すると、次の8市を初回と30日ごとに検査する。--force-inventory で即時検査する。いずれも [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja) のCSVを Queria が検査・集計した。台帳の更新日は観測日と区別する。
+
+- [箕面市](https://data.bodik.jp/dataset/272205_care_service)、[丹波市](https://data.bodik.jp/dataset/282235_kaigo_service)、[島原市](https://data.bodik.jp/dataset/422037_careservice)、[宇佐市](https://data.bodik.jp/dataset/442119_care_service)
+- [四條畷市](https://data.bodik.jp/dataset/272299_8)、[船橋市](https://data.bodik.jp/dataset/122041_r8siteikaigo)、[御坊市](https://data.bodik.jp/dataset/302058_care_service)、[須賀川市](https://data.bodik.jp/dataset/072079_3488_1015940)
+
+date_unverified は基準日が未確認の発行元。pending.json に確認日、原票と説明のハッシュ、件数、検査用数字に不一致があったデータ行番号を残す。pending_changes に挙がった市の掲載元で基準日と対象期間を確認する。検査失敗は pending_errors に記録し、前回の確認日を保持する。未採用の台帳なので有効な5団体の照合には影響しない。更新があっても自動で採用しない。
+
+--kobe-candidates は任意。公報取得ディレクトリの KOBE.md で作成した[神戸市公報第3991号](https://www.city.kobe.lg.jp/documents/10369/3991gazouka.pdf)の候補 JSON を渡す。毎回この号の原本を再取得し、確認済み15行と一致した場合だけ summary.json の kobe.data_file に示すファイルを出力する。reviewed_issue はこの1号の一部を確認したことを表す。新着号の自動監視は含まない。掲載元の移動や差し替えで停止した場合は出典を確認する。原本と未確認の候補を通知に使わない。大阪市とはファイルを分けて notices.py に渡す。[神戸市の利用規約](https://www.city.kobe.lg.jp/documents/19135/20170630041802-1.pdf)に従い、出典と加工を明示する。
