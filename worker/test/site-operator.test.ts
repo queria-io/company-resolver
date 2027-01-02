@@ -115,3 +115,67 @@ it("preserves conflicting name evidence and never confirms a relationship", asyn
     ).status,
   ).toBe("not_found");
 });
+
+it("only considers Osaka after publication and before replacement, with matching site and name", async () => {
+  const query = {
+    ...q,
+    service_code: "110",
+    establishment_number: "2712345678",
+    as_of: "2026-06-30",
+  };
+  const local = { ...row, ...query, observed_on: "2026-03-01" };
+  const calendar = { "110": ["2025-12-31", "2026-06-30"] };
+  const search = operatorIndex([], calendar, [local]);
+  expect(search(query).reason).toBe("missing_site");
+  const prior = operatorIndex([], { "110": ["2025-12-31"] }, [local]);
+  expect(prior({ ...query, as_of: "2026-03-29" }).reason).toBe("missing_site");
+  expect(prior({ ...query, name: "別の事業所" }).reason).toBe("missing_site");
+  expect(prior({ ...query, as_of: "2026-07-01" }).reason).toBe("stale");
+  const result = await matchSite(query, prior, async () => names);
+  expect(result).toMatchObject({
+    status: "candidates",
+    conflict: true,
+    relation: { reason: "municipal", observed_on: "2026-03-01" },
+  });
+  expect(result.attribution.join(" ")).toContain("大阪府");
+  const other = {
+    ...local,
+    service_code: "130",
+    observed_on: "2025-12-31",
+    legal_entity_number: next.legal_entity_number,
+  };
+  expect(operatorIndex([other], { "110": ["2025-12-31"] }, [local])(query).reason).toBe(
+    "missing_site",
+  );
+  expect(operatorIndex([{ ...other, service_code: "110" }], {}, [local])(query).reason).toBe(
+    "prior",
+  );
+});
+
+it("requires consistent same-period evidence from the same system for related services", () => {
+  const calendar = { "65": [row.observed_on] };
+  const peer = { ...row, service_code: "63" };
+  const search = operatorIndex([peer], calendar);
+  expect(search(q)).toMatchObject({ reason: "related_service", supporting_service_code: "63" });
+  expect(search({ ...q, service_code: "43" }).reason).toBe("related_service");
+  expect(search({ ...q, service_code: "99" }).reason).toBe("no_snapshot");
+  expect(search({ ...q, name: "別施設", address: "別の市" }).reason).toBe("missing_site");
+  for (const alt of [
+    { ...peer, service_code: "110" },
+    { ...peer, observed_on: old.observed_on },
+    { ...peer, observed_on: next.observed_on },
+  ]) {
+    expect(operatorIndex([alt], calendar)(q).reason).toBe("missing_site");
+  }
+  for (const id of [null, next.legal_entity_number])
+    expect(
+      operatorIndex([peer, { ...peer, service_code: "52", legal_entity_number: id }], calendar)(q)
+        .reason,
+    ).toBe("missing_site");
+  expect(operatorIndex([peer, { ...row, legal_entity_number: null }])(q).reason).toBe(
+    "related_service",
+  );
+  expect(operatorIndex([peer, { ...row, name: "別", address: "別" }])(q).reason).toBe(
+    "identity_conflict",
+  );
+});

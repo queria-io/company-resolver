@@ -29,11 +29,11 @@ def score(reference, predictions):
         reason = relation["reason"]
         if "observed_on" in relation and date.fromisoformat(relation["observed_on"]) >= date.fromisoformat(q["as_of"]):
             raise ValueError(f"same-day or future observation on line {line}")
-        if reason == "prior":
+        if reason in ("prior", "municipal", "related_service"):
             if not relation.get("observed_on") or relation["legal_entity_number"] != answer["candidates"][0]:
                 raise ValueError(f"missing or inconsistent evidence on line {line}")
-            counts["prior"] += 1
-            counts["prior_correct"] += relation["legal_entity_number"] == truth
+            counts[reason] += 1
+            counts[reason + "_correct"] += relation["legal_entity_number"] == truth
         elif "legal_entity_number" in relation:
             raise ValueError(f"unexpected operator on line {line}")
         reasons[reason] += 1

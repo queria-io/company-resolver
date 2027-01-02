@@ -118,3 +118,17 @@ it("restarts on a ledger change and preserves the error column count", async () 
   expect(line).toContain(",error,");
   expect(line.split(",")).toHaveLength(head.split(",").length);
 });
+
+it("exposes a related service as evidence, not a confirmed operator", async () => {
+  const { bindings } = setup();
+  const res = await app.request(path.replace("service_code=65", "service_code=43"), {}, bindings);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
+    status: "candidates",
+    relation: {
+      reason: "related_service",
+      supporting_service_code: "65",
+      legal_entity_number: "9000000000000",
+    },
+  });
+});

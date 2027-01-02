@@ -16,7 +16,7 @@ import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type AddressKind, type Answer, forwardMany, loadCities } from "./forward";
 import { type Company, reverse } from "./reverse";
-import { operatorAttribution } from "./site-operator";
+import { osakaAttribution, operatorAttribution } from "./site-operator";
 import { operatorCalendar } from "./operator-assets";
 import { validSiteHeader, siteLines, emptySite, SITE_COLUMNS } from "./site-csv";
 
@@ -367,6 +367,7 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
           HOUJIN_ATTRIBUTION,
           operatorAttribution("65"),
           operatorAttribution("110"),
+          osakaAttribution,
         ].join(" / "),
       }),
       ...(reverseVersion && { reverse_version: reverseVersion }),

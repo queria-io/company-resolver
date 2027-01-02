@@ -23,6 +23,15 @@ export const observation = siteKey.extend({
   source_url: z.url().startsWith("https://"),
   source_sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
+export const osakaObservation = observation.extend({
+  service_code: z.string().regex(/^\d{3}$/),
+  establishment_number: z.string().regex(/^27[0-9A-Z]\d{7}$/),
+  observed_on: z.literal("2026-03-01"),
+  source_sha256: z.literal("94ec56a48c08d7649014ed4ba9228553e0430cc79580b863e70633eaaadf386c"),
+  source_url: z.url().startsWith("https://data.bodik.jp/"),
+});
+export const osakaAttribution =
+  "大阪府 介護サービス事業所一覧（https://data.bodik.jp/dataset/270008_care_service）を Queria が加工して作成（https://creativecommons.org/licenses/by/4.0/）";
 export type SiteInput = z.infer<typeof siteInput>;
 export type Observation = z.infer<typeof observation>;
 
@@ -50,6 +59,7 @@ const singleId = (rows: Observation[]) => {
 export function operatorIndex(
   rows: Iterable<Observation>,
   calendar: Record<string, string[]> = {},
+  municipal: Observation[] = [],
 ) {
   const periods = new Map<string, Set<string>>();
   for (const [code, days] of Object.entries(calendar)) periods.set(code, new Set(days));
@@ -63,11 +73,13 @@ export function operatorIndex(
     group.push(row);
     groups.set(id, group);
   }
-  return (q: SiteInput) => {
-    const dates = [...(periods.get(q.service_code) ?? [])]
-      .filter((d) => d <= q.as_of)
-      .sort()
-      .reverse();
+  const local = new Map<string, Observation[]>();
+  for (const row of municipal) {
+    const list = local.get(key(row)) ?? [];
+    list.push(row);
+    local.set(key(row), list);
+  }
+  const primary = (q: SiteInput, dates: string[]) => {
     const day = dates[0];
     if (!day) return { reason: "no_snapshot" as const };
     const evidence = { observed_on: day, next_check_on: nextCheck(day) };
@@ -105,6 +117,76 @@ export function operatorIndex(
       source_sha256: row.source_sha256,
     };
   };
+  return (q: SiteInput) => {
+    const dates = [...(periods.get(q.service_code) ?? [])]
+      .filter((d) => d <= q.as_of)
+      .sort()
+      .reverse();
+    const direct = primary(q, dates);
+    if (
+      direct.reason !== "missing_site" &&
+      direct.reason !== "invalid_number" &&
+      direct.reason !== "no_snapshot"
+    )
+      return direct;
+    // 43 は2026年9月に公表が始まった。任意の未定義コードへは展開しない。
+    if (!dates.length && (q.service_code !== "43" || q.as_of < "2026-09-30")) return direct;
+    const codes = [...periods.keys()].filter((code) => code.length === q.service_code.length);
+    const day =
+      dates[0] ??
+      codes
+        .flatMap((code) => [...periods.get(code)!])
+        .filter((d) => d <= q.as_of)
+        .sort()
+        .at(-1);
+    if (!day || q.as_of > nextCheck(day)) return direct;
+    const peers = codes
+      .filter((code) => code !== q.service_code)
+      .sort()
+      .flatMap((code) => groups.get(code + "/" + q.establishment_number + "/" + day) ?? []);
+    const peerId = singleId(peers);
+    // 自治体の公表前、より新しい主台帳がある場合、次回確認日を過ぎた場合は使わない。
+    if (
+      direct.reason === "missing_site" &&
+      day < "2026-03-01" &&
+      q.as_of >= "2026-03-30" &&
+      q.as_of <= "2026-06-30"
+    ) {
+      const rows = local.get(key(q)) ?? [];
+      const id = singleId(rows);
+      if (id && peers.length && id !== peerId) return direct;
+      const row = rows.find((r) => r.name && normalizeName(r.name) === normalizeName(q.name));
+      if (id && row)
+        return {
+          reason: "municipal" as const,
+          observed_on: row.observed_on,
+          next_check_on: "2026-06-30",
+          legal_entity_number: id,
+          corporate_name: row.corporate_name,
+          source_url: row.source_url,
+          source_sha256: row.source_sha256,
+        };
+    }
+    if (!peerId) return direct;
+    const peer = peers.find(
+      (r) =>
+        (r.name && normalizeName(r.name) === normalizeName(q.name)) ||
+        (r.address &&
+          normalizeAddress(q.address) &&
+          normalizeAddress(r.address) === normalizeAddress(q.address)),
+    );
+    if (!peer) return direct;
+    return {
+      reason: "related_service" as const,
+      supporting_service_code: peer.service_code,
+      observed_on: day,
+      next_check_on: nextCheck(day),
+      legal_entity_number: peerId,
+      corporate_name: peer.corporate_name,
+      source_url: peer.source_url,
+      source_sha256: peer.source_sha256,
+    };
+  };
 }
 
 export type OperatorIndex = ReturnType<typeof operatorIndex>;
@@ -129,7 +211,11 @@ export async function matchSite(
     relation,
     conflict,
     name_search: names,
-    attribution: [operatorAttribution(q.service_code), HOUJIN_ATTRIBUTION],
+    attribution: [
+      operatorAttribution(q.service_code),
+      HOUJIN_ATTRIBUTION,
+      ...(relation.reason === "municipal" ? [osakaAttribution] : []),
+    ],
   };
 }
 

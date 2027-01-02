@@ -15,6 +15,7 @@ export const SITE_COLUMNS = [
   "operator_version",
   "source_url",
   "source_sha256",
+  "supporting_service_code",
 ];
 export const emptySite = (status: string) =>
   SITE_COLUMNS.map((c) => (c === "status" ? status : null));
@@ -72,6 +73,7 @@ export async function siteLines(
         version,
         "source_url" in r ? r.source_url : null,
         "source_sha256" in r ? r.source_sha256 : null,
+        r.reason === "related_service" ? r.supporting_service_code : null,
       ]);
     }),
   );

@@ -198,3 +198,17 @@ python scripts/build-operators.py public/operators long_term_care.parquet disabi
 ```
 
 公表日の一覧と4,096個のファイルを ASSETS から読みます。サービスごとに公表日の全件が必要です。抜粋では欠測と未収録を区別できません。生成物には原票の名称と住所が含まれます。公開前に配信経路と出典表示、容量を確認し、不要な旧版を含めないでください。通常のビルドにこの手順は含みません。台帳を読めない環境では事業所照合の受付は 503 を返します。
+
+### 大阪府の台帳を加える場合
+
+[大阪府 介護サービス事業所一覧](https://data.bodik.jp/dataset/270008_care_service)の2026年3月1日時点の[CSV](https://data.bodik.jp/dataset/b044e63c-61c1-4c59-b004-9cc2feadf262/resource/bbc66f5d-b540-4ecc-8557-75fe935e96b0/download/270008_care_service.csv)を osaka.csv として用意します。市町村の行や別の時点のファイルに置き換えると検査に失敗します。CSV と照合用の中間ファイルは公開ディレクトリの外に置きます。
+
+```sh
+queria sql -f scripts/osaka-names.sql --format csv --out nta.csv --timeout 600
+python scripts/osaka.py osaka.csv nta.csv > osaka.jsonl
+python scripts/build-operators.py public/operators long_term_care.parquet disability_welfare.parquet --osaka osaka.jsonl
+```
+
+原票の法人番号欄が空のため、[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)を加工した変更履歴から、基準日までの商号を抽出します。NFKC と空白除去後の商号が抽出範囲で1法人に限られる場合だけ番号を付けます。過去の履歴には収録漏れがあり得ます。大阪府の原票に法人番号が記載されていたという意味ではありません。
+
+大阪府の原票は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)、国税庁は[利用規約](https://www.houjin-bangou.nta.go.jp/riyokiyaku/)に従います。加工した結果を共有するときは応答の出典・加工表示・ライセンスのリンクを添えてください。大阪府のファイルが更新された場合は基準日、公開日、サービスの対応、ハッシュと照合期間を確認してから更新してください。

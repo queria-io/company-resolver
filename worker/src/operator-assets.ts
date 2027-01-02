@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { assetFiles, type Files, type IndexEnv } from "./assets";
 import { ApiError } from "./api/errors";
-import { observation, operatorIndex, type Observation, type SiteInput } from "./site-operator";
+import {
+  osakaObservation,
+  observation,
+  operatorIndex,
+  type Observation,
+  type SiteInput,
+} from "./site-operator";
 
 const schema = z.object({
   version: z.string().regex(/^[0-9a-f]{64}$/),
@@ -30,18 +36,27 @@ export async function readOperators(files: Files, calendar: Calendar, inputs: Si
   for (const q of inputs) {
     const bucket = Number(q.establishment_number.slice(-7)) % 4096;
     const set = keys.get(bucket) ?? new Set<string>();
-    set.add(q.service_code + "/" + q.establishment_number);
+    set.add(q.establishment_number);
     keys.set(bucket, set);
   }
   const rows: Observation[] = [];
+  const municipal: Observation[] = [];
   try {
     await Promise.all(
       [...keys].map(async ([bucket, set]) => {
         const data = await read(files, "operators/" + calendar.version + "/" + bucket + ".json");
         if (!data || typeof data !== "object" || Array.isArray(data)) throw unavailable();
-        for (const key of set) {
-          const [service_code, establishment_number] = key.split("/");
+        for (const key of Object.keys(data)) {
+          const [code, establishment_number] = key.split("/");
+          if (!set.has(establishment_number)) continue;
+          const service_code = code.replace(/^osaka:/, "");
           for (const row of data[key] ?? []) {
+            if (code.startsWith("osaka:")) {
+              municipal.push(
+                osakaObservation.parse({ ...row, service_code, establishment_number }),
+              );
+              continue;
+            }
             const parsed = observation.parse({ ...row, service_code, establishment_number });
             if (!calendar.dates[service_code]?.includes(parsed.observed_on)) throw unavailable();
             rows.push(parsed);
@@ -52,7 +67,7 @@ export async function readOperators(files: Files, calendar: Calendar, inputs: Si
   } catch {
     throw unavailable();
   }
-  return operatorIndex(rows, calendar.dates);
+  return operatorIndex(rows, calendar.dates, municipal);
 }
 export async function siteLookup(env: IndexEnv, calendar: Calendar, inputs: SiteInput[]) {
   if (!env.ASSETS) throw unavailable();

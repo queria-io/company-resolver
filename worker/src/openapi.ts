@@ -375,6 +375,8 @@ export const openapi = {
                       enum: [
                         "observed",
                         "prior",
+                        "municipal",
+                        "related_service",
                         "no_snapshot",
                         "stale",
                         "missing_site",
@@ -383,6 +385,7 @@ export const openapi = {
                         "unresolved_rows",
                       ],
                     },
+                    supporting_service_code: str("参考にした別サービスのコード"),
                     observed_dates: { type: "array", items: { type: "string", format: "date" } },
                     observed_on: str("原票の基準日"),
                     next_check_on: str("次の確認日。終了日ではない"),

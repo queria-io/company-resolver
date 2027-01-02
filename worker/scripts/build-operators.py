@@ -9,7 +9,7 @@ from pathlib import Path
 import duckdb
 
 
-def build(paths, destination):
+def build(paths, destination, osaka=None):
     db = duckdb.connect()
     db.execute("set threads=4")
     db.execute("""
@@ -33,6 +33,17 @@ def build(paths, destination):
         dates.setdefault(code, []).append(day)
     if not dates:
         raise ValueError("empty ledger")
+    if osaka:
+        db.execute("""
+            insert into ledger
+            select 'osaka:' || service_code, establishment_number, observed_on::varchar,
+                   name, address, legal_entity_number, corporate_name, source_url, source_sha256,
+                   cast(right(establishment_number,7) as integer) % 4096
+            from read_json(?, format='newline_delimited', columns={
+                service_code:'varchar', establishment_number:'varchar', observed_on:'varchar',
+                name:'varchar',address:'varchar',legal_entity_number:'varchar',
+                corporate_name:'varchar',source_url:'varchar',source_sha256:'varchar'})
+        """, [str(osaka)])
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as temp:
         stage = Path(temp)
@@ -74,5 +85,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("tables", nargs="+")
+    parser.add_argument("--osaka", type=Path, help="osaka.py JSONL output")
     args = parser.parse_args()
-    build(args.tables, args.destination)
+    build(args.tables, args.destination, args.osaka)

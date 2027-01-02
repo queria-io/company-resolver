@@ -4,11 +4,17 @@ import { DuckDBConnection } from "@duckdb/node-api";
 import { database, loadIndex } from "../src/assets";
 import { localFiles, loadLocalCities } from "../bench/evaluate";
 import { forward } from "../src/forward";
-import { matchSite, observation, operatorIndex, siteInput } from "../src/site-operator";
+import {
+  matchSite,
+  osakaObservation,
+  observation,
+  operatorIndex,
+  siteInput,
+} from "../src/site-operator";
 
-const [path, queryPath, root = "public", cutoff] = process.argv.slice(2);
+const [path, queryPath, root = "public", cutoff, osaka] = process.argv.slice(2);
 if (!path || !queryPath)
-  throw new Error("Expected operators.parquet sites.jsonl [public] [YYYY-MM-DD]");
+  throw new Error("Expected operators.parquet sites.jsonl [public] [YYYY-MM-DD] [osaka.jsonl]");
 const inputs = readFileSync(queryPath, "utf8")
   .trim()
   .split("\n")
@@ -21,14 +27,24 @@ const inputs = readFileSync(queryPath, "utf8")
   });
 const db = await DuckDBConnection.create();
 async function readLedger() {
+  const until = cutoff ?? inputs.reduce((day, q) => (day > q.as_of ? day : q.as_of), "");
+  const dates = await db.runAndReadAll(
+    "SELECT DISTINCT service_code,observed_on::VARCHAR FROM read_parquet(?) WHERE observed_on <= ?::DATE",
+    [path, until],
+  );
+  const calendar: Record<string, string[]> = {};
+  for (const [code, date] of dates.getRows()) (calendar[String(code)] ??= []).push(String(date));
+  const local =
+    osaka && until >= "2026-03-30"
+      ? readFileSync(osaka, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => osakaObservation.parse(JSON.parse(line)))
+      : [];
   const result = await db.runAndReadAll(
     "SELECT service_code,establishment_number, observed_on::VARCHAR, name,address, legal_entity_number, corporate_name, source_url,source_sha256 " +
-      "FROM read_parquet(?) WHERE observed_on <= ?::DATE AND service_code IN (SELECT unnest(from_json(?, '[\"VARCHAR\"]')))",
-    [
-      path,
-      cutoff ?? inputs.reduce((day, q) => (day > q.as_of ? day : q.as_of), ""),
-      JSON.stringify([...new Set(inputs.map((i) => i.service_code))]),
-    ],
+      "FROM read_parquet(?) WHERE observed_on <= ?::DATE AND establishment_number IN (SELECT unnest(from_json(?, '[\"VARCHAR\"]')))",
+    [path, until, JSON.stringify([...new Set(inputs.map((i) => i.establishment_number))])],
   );
   return operatorIndex(
     result
@@ -57,6 +73,8 @@ async function readLedger() {
             source_sha256,
           }),
       ),
+    calendar,
+    local,
   );
 }
 const lookup = await readLedger().finally(() => db.closeSync());

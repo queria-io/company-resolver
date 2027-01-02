@@ -122,3 +122,9 @@ pnpm --silent match:sites operators.parquet sites.jsonl public > candidates.json
 ## ライセンス
 
 ライセンスは [FSL-1.1-MIT](LICENSE.md) です。自分や自社のために使う・動かす・直すのは自由で、同じものを他社向けのサービスとして提供することだけを禁じます。各バージョンは公開から 2 年たつと MIT License になります。
+
+### 主な台帳で運営法人を確認できないとき
+
+- `municipal` は、介護の主な台帳にその事業所がなく、[大阪府の補助資料](worker/README.md#大阪府の台帳を加える場合)で事業所番号、サービスと事業所名が一致した場合の候補です。2026年3月30日から6月30日までの照合で、3月1日より古い主な台帳を使う場合に限ります。ローカル処理では照合用の台帳の締切日の後に osaka.jsonl のパスを指定します。
+- `related_service` は同じ制度・時点・事業所番号の別サービスで、法人番号がすべて有効かつ一意で、名称か住所が一致した場合の候補です。参照したサービスは HTTP では relation.supporting_service_code、CSV では supporting_service_code で確認できます。
+- どちらも運営の確認や変更通知の根拠には使いません。法人番号が競合する場合は補完を見送ります。
