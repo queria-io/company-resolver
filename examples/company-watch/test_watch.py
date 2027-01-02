@@ -145,3 +145,126 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(h["X-Signature"], "sha256=" + expected)
         with self.assertRaises(ValueError):
             watch.post("http://example.invalid", "test", "id", b"")
+
+    def run_command(self, *args):
+        with (
+            patch("sys.argv", ["watch.py", "--db", str(self.path), *args]),
+            patch("builtins.print") as output,
+        ):
+            watch.main()
+            return [call.args[0] for call in output.call_args_list]
+
+    def test_management(self):
+        self.cli.return_value = versions(1)
+        path = self.path.with_suffix(".txt")
+        path.write_text(N + "\n" + M + "\n" + N)
+        with patch("watch.snapshot", return_value={N: None, M: None}):
+            self.assertEqual(self.run_command("add", str(path)), [0])
+        self.assertEqual(self.run_command("list"), [N, M])
+        path.write_text(M)
+        self.run_command("remove", str(path))
+        self.assertEqual(self.run_command("list"), [N])
+        self.cli.return_value = versions(2)
+        with patch("watch.snapshot", return_value={N: {"name": "法人"}}) as read:
+            self.assertEqual(self.run_command("sync"), [1])
+            read.assert_called_once_with("1", {N})
+        event = self.events()[0]
+        self.assertEqual(self.run_command("failures"), [])
+        with self.db:
+            self.db.execute("UPDATE events SET attempts=2")
+        self.assertEqual(
+            json.loads(self.run_command("failures")[0]),
+            {"id": event["id"], "attempts": 2},
+        )
+        path.write_text(N)
+        self.run_command("remove", str(path))
+        self.assertEqual(self.run_command("sync"), [0])
+        self.assertEqual(
+            json.loads(self.run_command("events", "--id", event["id"])[0]), event
+        )
+
+    def test_history(self):
+        self.cli.return_value = versions(6)
+        a, b, c = ({"name": x} for x in "abc")
+        states = [
+            a,
+            dict(a, _history=[a, b]),
+            dict(a, _history=[b, a]),
+            dict(a, _history=[b, a, c, a]),
+            dict(a, _history=[b, a, c]),
+            dict(b, _history=[b, a, c, b]),
+        ]
+        with patch("watch.snapshot", side_effect=[{N: r} for r in states]):
+            self.assertEqual(watch.sync(self.db, {N}, "0"), 3)
+            self.assertEqual(watch.sync(self.db, {N}), 0)
+        first, second, third = self.events()
+        self.assertEqual(first["fields"], [])
+        self.assertEqual(first["before"], first["after"])
+        self.assertEqual(first["history"]["added"], [c, a])
+        self.assertEqual(second["history"]["removed"], [a])
+        self.assertEqual(third["fields"], ["name"])
+        self.assertEqual(third["after"], b)
+
+    def test_signed_receipt(self):
+        import sqlite3
+        import time
+
+        from receive import receive
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        old = watch.event(
+            N, None, {"is_closed": True, "successor_legal_entity_number": M}, "0", "1"
+        )
+        newer = watch.event(N, old["after"], None, "1", "2")
+
+        def apply(event, now=None, key=None, tamper=False):
+            stamp = str(now or int(time.time()))
+            body = json.dumps(event).encode()
+            signature = (
+                "sha256="
+                + hmac.digest(b"test", stamp.encode() + b"." + body, "sha256").hex()
+            )
+            return receive(
+                db,
+                "test",
+                stamp,
+                signature,
+                key or event["id"],
+                body + b" " if tamper else body,
+            )
+
+        with self.assertRaises(ValueError):
+            apply(old, 1)
+        with self.assertRaises(ValueError):
+            apply(old, tamper=True)
+        with self.assertRaises(ValueError):
+            apply(old, key="wrong")
+        self.assertTrue(apply(old))
+        self.assertEqual(db.execute("SELECT number FROM companies").fetchall(), [(N,)])
+        db.execute(
+            "CREATE TRIGGER stop BEFORE UPDATE ON companies BEGIN SELECT RAISE(ABORT, 'write failed'); END"
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            apply(newer)
+        self.assertEqual(db.execute("SELECT count(*) FROM inbox").fetchone(), (1,))
+        db.execute("DROP TRIGGER stop")
+        self.assertTrue(apply(newer))
+        self.assertFalse(apply(old))
+        self.assertEqual(
+            db.execute("SELECT data FROM companies").fetchall(), [("null",)]
+        )
+        self.assertEqual(db.execute("SELECT count(*) FROM inbox").fetchone(), (2,))
+
+    def test_snapshot_history_types(self):
+        self.cli.return_value = [
+            {
+                **dict.fromkeys(watch.COLUMNS),
+                "number": N,
+                "present": True,
+                "records": '[{"name":"a"}]',
+            }
+        ]
+        self.assertEqual(watch.snapshot("0", {N})[N]["_history"], [{"name": "a"}])
+        self.cli.return_value[0]["records"] = [{"name": "b"}]
+        self.assertEqual(watch.snapshot("1", {N})[N]["_history"], [{"name": "b"}])

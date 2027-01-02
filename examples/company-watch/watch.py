@@ -14,12 +14,14 @@ import re
 import sqlite3
 import subprocess
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 DATASET = "queria/houjin_bangou"
 SOURCE = "houjin_bangou.legal_entities.legal_entity_numbers"
+HISTORY_SOURCE = "houjin_bangou.legal_entities.legal_entity_number_changes"
 COLUMNS = [
     "name",
     "kind",
@@ -63,23 +65,44 @@ def cli(*args, sql=None):
 def snapshot(version, numbers):
     # Pass the watchlist through stdin, never command-line arguments.
     values = ",".join(f"('{n}')" for n in sorted(numbers))
+    selected = ",".join(f"'{n}'" for n in sorted(numbers))
+    # Compare source values, never history_seq or derived neighbour fields.
+    fields = ",".join(f"{k} := {k}" for k in COLUMNS if k != "is_closed")
     rows = cli(
         "sql",
         "-",
         "--datasets",
         f"{DATASET}@{version} as h",
         sql=f"""
-        WITH watch(number) AS (VALUES {values})
-        SELECT number, legal_entity_number IS NOT NULL AS present, {",".join(COLUMNS)}
-        FROM watch LEFT JOIN h.legal_entities.legal_entity_numbers
-        ON number = legal_entity_number
+        WITH watch(number) AS (VALUES {values}),
+        changes AS (
+            SELECT legal_entity_number,
+                   to_json(list(struct_pack({fields}) ORDER BY history_seq)) AS records
+            FROM h.legal_entities.legal_entity_number_changes
+            WHERE legal_entity_number IN ({selected})
+            GROUP BY legal_entity_number
+        )
+        SELECT number, current_row.legal_entity_number IS NOT NULL AS present,
+               {",".join(COLUMNS)}, records
+        FROM watch LEFT JOIN (SELECT * FROM h.legal_entities.legal_entity_numbers
+                              WHERE legal_entity_number IN ({selected})) current_row
+        ON number = current_row.legal_entity_number
+        LEFT JOIN changes ON number = changes.legal_entity_number
     """,
     )
     if len(rows) != len(numbers) or {r["number"] for r in rows} != numbers:
         raise ValueError("Incomplete or duplicate snapshot")
-    return {
-        r["number"]: {k: r[k] for k in COLUMNS} if r["present"] else None for r in rows
-    }
+    result = {}
+    for r in rows:
+        row = None
+        if r["present"]:
+            records = r["records"] or []
+            row = {k: r[k] for k in COLUMNS}
+            row["_history"] = (
+                json.loads(records) if isinstance(records, str) else records
+            )
+        result[r["number"]] = row
+    return result
 
 
 def database(path):
@@ -94,7 +117,36 @@ def database(path):
     return db
 
 
+def difference(rows, previous):
+    def key(row):
+        return json.dumps(row, sort_keys=True, ensure_ascii=False)
+
+    remaining = Counter(map(key, previous))
+    result = []
+    for row in rows:
+        value = key(row)
+        if remaining[value]:
+            remaining[value] -= 1
+        else:
+            result.append(row)
+    return result
+
+
 def event(number, old, new, previous, version):
+    before = (old or {}).get("_history")
+    after = (new or {}).get("_history")
+    old = {k: v for k, v in old.items() if k != "_history"} if old else None
+    new = {k: v for k, v in new.items() if k != "_history"} if new else None
+    # Older databases have only the current row. Do not announce all past
+    # changes on upgrade, initial appearance or withdrawal.
+    history = None
+    if before is not None and after is not None:
+        added = difference(after, before)
+        removed = difference(before, after)
+        if added or removed:
+            history = {"source": HISTORY_SOURCE, "added": added, "removed": removed}
+    if old == new and not history:
+        return None
     key = f"{SOURCE}/{version}/{number}"
     return {
         "id": hashlib.sha256(key.encode()).hexdigest(),
@@ -108,12 +160,29 @@ def event(number, old, new, previous, version):
         "fields": [k for k in COLUMNS if (old or {}).get(k) != (new or {}).get(k)],
         "before": old,
         "after": new,
+        "history": history,
     }
 
 
-def sync(db, numbers, start=None):
+def validate(numbers):
     if not numbers or any(not re.fullmatch("[0-9]{13}", n) for n in numbers):
         raise ValueError("Expected one 13-digit legal entity number per line")
+
+
+def subscribers(db):
+    return {n for (n,) in db.execute("SELECT number FROM baseline")}
+
+
+def remove(db, numbers):
+    validate(numbers)
+    with db:
+        db.executemany("DELETE FROM baseline WHERE number=?", [(n,) for n in numbers])
+        if not subscribers(db):
+            db.execute("DELETE FROM cursor")
+
+
+def sync(db, numbers, start=None):
+    validate(numbers)
     published = cli("dataset", "versions", DATASET)
     # The public history starts with the current version, even without timestamps.
     versions = [r["id"] for r in published]
@@ -150,6 +219,8 @@ def sync(db, numbers, start=None):
             for n, row in sorted(rows.items()):
                 if n in baseline and baseline[n] != row:
                     e = event(n, baseline[n], row, previous, version)
+                    if e is None:
+                        continue
                     db.execute(
                         "INSERT INTO events(id,body) VALUES (?,?)",
                         (e["id"], json.dumps(e, ensure_ascii=False)),
@@ -230,19 +301,44 @@ def main():
     parser.add_argument("--db", type=Path, required=True)
     sub = parser.add_subparsers(dest="command", required=True)
     poll = sub.add_parser("sync")
-    poll.add_argument("watchlist", type=Path)
+    poll.add_argument("watchlist", type=Path, nargs="?")
+    sub.add_parser("list")
+    for action in ("add", "remove"):
+        sub.add_parser(action).add_argument("watchlist", type=Path)
+    sub.add_parser("failures")
     poll.add_argument("--from-version")
     sub.add_parser("deliver")
     sub.add_parser("events").add_argument("--id")
     args = parser.parse_args()
     os.umask(0o077)
-    if args.command != "sync" and not args.db.is_file():
+    if not args.db.is_file() and not (
+        args.command in ("sync", "add") and args.watchlist
+    ):
         parser.error("Database not found. Run sync first.")
     db = database(args.db)
     try:
-        if args.command == "sync":
-            numbers = set(args.watchlist.read_text(encoding="utf-8-sig").splitlines())
-            print(sync(db, numbers, args.from_version))
+        if args.command == "list":
+            for number in sorted(subscribers(db)):
+                print(number)
+        elif args.command in ("sync", "add", "remove"):
+            numbers = subscribers(db)
+            if args.watchlist:
+                incoming = set(
+                    args.watchlist.read_text(encoding="utf-8-sig").splitlines()
+                )
+                validate(incoming)
+                if args.command == "remove":
+                    remove(db, incoming)
+                    return
+                numbers = numbers | incoming if args.command == "add" else incoming
+            print(
+                sync(db, numbers, getattr(args, "from_version", None)) if numbers else 0
+            )
+        elif args.command == "failures":
+            for eid, attempts in db.execute(
+                "SELECT id,attempts FROM events WHERE sent IS NULL AND attempts>0 ORDER BY rowid"
+            ):
+                print(json.dumps({"id": eid, "attempts": attempts}))
         elif args.command == "deliver":
             deliver(db)
         else:

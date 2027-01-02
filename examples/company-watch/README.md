@@ -12,15 +12,33 @@ uv run watch.py --db state.sqlite events
 ```
 
 - 初回は最新の公開バージョンを記録します。初回から過去分を比較する場合は、`uvx queria@0.76.3 dataset versions queria/houjin_bangou` にある開始バージョンの ID を `sync numbers.txt --from-version ID` で指定します。
-- 同じコマンドの `sync` を毎日実行します。前回以降の公開バージョンを古い順に読み、追加したイベント数を出力します。追加した法人は最新のバージョンから監視します。外した法人の過去の記録と未送信の通知は残ります。
+- 初回以降はファイルを指定せずに `sync` を毎日実行できます。前回以降の公開バージョンを古い順に読み、追加したイベント数を出力します。追加した法人は最新のバージョンから監視します。外した法人の過去の記録と未送信の通知は残ります。
 - `events` は送信済みも含めて 1 行に 1 件の JSON を出力します。`events --id ID` で 1 件を取り出せます。記録に取引先や旧所在地が含まれるため、ログへの転記を避け、保存期間と公開撤回時の削除手順を決めてください。
 - 読み取りに失敗したら、同じ DB で再実行します。比較結果と処理位置をバージョンごとにまとめて保存します。前回のバージョンが一覧から消えた場合は停止します。欠落期間を別途確認してから新しい DB で監視を再開してください。
+
+## 監視対象の管理と失敗の確認
+
+```sh
+uv run watch.py --db state.sqlite list
+uv run watch.py --db state.sqlite add additions.txt
+uv run watch.py --db state.sqlite remove removals.txt
+uv run watch.py --db state.sqlite sync
+uv run watch.py --db state.sqlite failures
+uv run watch.py --db state.sqlite events --id ID
+```
+
+- `list` は監視中の法人番号を出力します。`add` と `remove` は初回と同じ形式のファイルで追加・解除します。重複した番号は 1 件と数えます。`add` は監視中の法人を最新の版まで同期してから追加します。途中で止まった場合は同じ引数で再実行してください。
+- `remove` は手元の DB を直ちに更新します。最後の番号を解除すると処理位置を消し、次の追加時に最新の版から始めます。同期にファイルを付ける `sync numbers.txt` は対象全体を置き換えるため、古いファイルを定期実行に残すと解除した法人が再登録されます。
+- `failures` は未送信のうち送信に失敗した通知だけを ID と試行回数で表示します。後続の未試行分は含みません。ID から `events --id` で本文を取り出せます。送信先を復旧後に `deliver` で再開してください。
 
 ## 通知内容
 
 `before` と `after` は各バージョンの公表値です。`type` は新たに掲載されたときが `appeared`、値が変わったときが `changed`、台帳から消えたときが `missing` です。閉鎖は `is_closed`、承継先は `successor_legal_entity_number` で確認します。未掲載だけでは閉鎖や撤回の理由は分かりません。
 
-`fields` は差が出た列です。各バージョンの変更年月日は `change_date`、処理区分は `process`、訂正区分は `correct`、変更事由の詳細は `change_cause` です。`detected_at` は手元で検知した日時（UTC）です。`previous_version` と `version` で比較したバージョンを特定できます。同じ法人の 1 回の更新内で完結した中間の変更や、比較対象の列に出ない修正は検出できません。
+`fields` は差が出た列です。各バージョンの変更年月日は `change_date`、処理区分は `process`、訂正区分は `correct`、変更事由の詳細は `change_cause` です。`detected_at` は手元で検知した日時（UTC）です。`previous_version` と `version` で比較したバージョンを特定できます。
+同じ法人・同じ公開版の差を 1 通にまとめます。両方の版に掲載された法人は、変更履歴の追加行を `history.added`、消えた行を `history.removed` に収録します。履歴の連番や並びの変化は無視し、同じ内容の行は件数で比較します。履歴だけが変わったときは `changed` で `fields` は空です。履歴の追補や訂正を含むため、追加行がすべて新たに起きた変更とは限りません。承継先は元の法人とは別に確認し、必要なら `add` で追加してください。自動で監視先を置き換えることはありません。
+
+履歴の差がない場合、新規掲載・未掲載の場合、旧形式の DB から最初に版を進めた場合は `history` が null です。履歴に残らない中間の変更や比較対象外の列の修正は検出できません。履歴表も読める版が必要です。監視対象の過去の履歴も手元に保存するため、対象の履歴件数に応じて読み取り量・メモリ・保存容量が増えます。
 
 ## 署名付きで送る
 
@@ -36,6 +54,23 @@ uv run watch.py --db state.sqlite deliver
 2. ヘッダーの時刻の文字列、ピリオド、受信したままの本文を連結し、共有秘密値を鍵に HMAC-SHA256 を計算します。`sha256=` に小文字の 16 進表記を続けた値を、`X-Signature` と定時間で比較します。
 3. 本文の `id` を一意キーにして、受信記録と業務データの変更を同一トランザクションで確定します。`Idempotency-Key` にも同じ値が入ります。処理済みの ID は再適用せず、成功時と同じく HTTP 2xx を返します。
 
+[receive.py](receive.py) は受信処理の例です。HTTPS の受信先で送信元ごとに専用の SQLite DB を用意し、次のように呼び出します。
+
+```python
+from receive import receive
+
+applied = receive(
+    db,
+    secret,
+    headers.get("X-Timestamp"),
+    headers.get("X-Signature"),
+    headers.get("Idempotency-Key"),
+    raw_body,
+)
+```
+
+初回は `True`、重複時は `False` が返り、どちらも成功です。例外時には成功を返さず、内容や秘密値をログに記録しないでください。順番に受信する前提で、`inbox` に本文、`companies` に通知された法人の最新値（未掲載は JSON の null）を保存します。重複排除には再送される可能性のある期間の ID が必要です。
+
 タイムアウトや 2xx 以外の応答で送信処理は停止します。転送先は追いません。次の `deliver` で未送信の先頭から同じ ID で再送します。受信側で確定後に通信が途切れると同じ通知が再度届きます。
 
-出典は[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)のデータを Queria が加工した `houjin_bangou.legal_entities.legal_entity_numbers` です。法人番号システム Web-API 機能を利用して取得した情報を含みます。内容は国税庁が保証するものではありません。
+出典は[国税庁法人番号公表サイト](https://www.houjin-bangou.nta.go.jp/)のデータを Queria が加工した `houjin_bangou.legal_entities.legal_entity_numbers` と `houjin_bangou.legal_entities.legal_entity_number_changes` です。法人番号システム Web-API 機能を利用して取得した情報を含みます。内容は国税庁が保証するものではありません。
