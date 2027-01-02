@@ -64,11 +64,11 @@ HEADER = [
 ]
 
 
-def convert(rows, gifu):
+def convert(rows, gifu, updated=UPDATED):
     for row in rows:
         if gifu:
             city = row["市町村名"]
-            if city not in UPDATED:
+            if city not in updated:
                 continue
             name, owner, service = (
                 row["介護サービス事業所名称"],
