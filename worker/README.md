@@ -37,6 +37,8 @@ GET /v1/autocomplete?name=クエリア&limit=10
 
 大きな CSV（10 万行まで）は、ジョブとして非同期に照合する。本文に見出しの行のある CSV（50 MB まで、超えると 413）を渡すと、ジョブの ID と進捗を返す。企業名の列は `name_column`（既定 `name`）、住所の列は `address_column`（既定は見出しに `address` があればその列）、住所の種類は `address_kind`（すべての行に効く）、文字コードは `encoding`（`utf-8` か `shift_jis`）。IP ごとに 1 分 2 回まで（`JOB_LIMITER`、見出しの列の誤りで 400 になった要求は数えない）。
 
+企業名と住所にはそれぞれ異なる空でない列名を使います。照合に使う列名が重複する場合や、データ行の列数が見出しより多い場合は 400 を返します。末尾の列が足りない場合は空欄で補います。
+
 ```
 POST /v1/jobs?name_column=会社名&address_column=所在地&encoding=shift_jis   (本文に CSV)
 GET  /v1/jobs/{id}          # status（running / done / restart_required）・rows・processed_rows・expires_at

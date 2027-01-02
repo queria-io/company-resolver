@@ -475,6 +475,8 @@ export const openapi = {
     "/v1/jobs": {
       post: {
         summary: "大きな CSV (10 万行・50 MB まで) を非同期に照合するジョブを作る",
+        description:
+          "企業名と住所にはそれぞれ異なる空でない列名を使います。照合に使う列名が重複する場合や、データ行の列数が見出しより多い場合は 400 を返します。末尾の列が足りない場合は空欄で補います。",
         parameters: [
           query("name_column", { type: "string", default: "name" }, "企業名の列"),
           query(

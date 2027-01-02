@@ -202,14 +202,19 @@ const readJob = async (
   const first = await rows.next();
   if (first.done) return invalid("The CSV is empty");
   const header = first.value;
-  if (!header.includes(nameColumn)) return invalid(`The header has no ${nameColumn} column`);
-  if (addressColumn !== undefined && !header.includes(addressColumn)) {
-    return invalid(`The header has no ${addressColumn} column`);
+  const address = addressColumn ?? (header.includes("address") ? "address" : null);
+  // 同じ見出しの先頭を選ぶと、依頼者の意図とは別の企業名や住所で照合してしまう。
+  const unique = (column: string) =>
+    column.trim() !== "" && header.filter((name) => name === column).length === 1;
+  if (!unique(nameColumn)) return invalid("The name column must have a unique, non-empty header");
+  if (address !== null && (!unique(address) || address === nameColumn)) {
+    return invalid(
+      "The address column must have a unique, non-empty header distinct from the name column",
+    );
   }
   if (limit && !(await limit())) {
     return { error: "Too many jobs. Wait a little and call again", status: 429 };
   }
-  const address = addressColumn ?? (header.includes("address") ? "address" : null);
   let count = 0;
   let segment: string[][] = [];
   let bytes = 0;
@@ -228,6 +233,8 @@ const readJob = async (
     if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
     if (count > MAX_ROWS) return invalid(`A job takes at most ${MAX_ROWS} rows`);
+    if (row.length > header.length)
+      return invalid(`Data row ${count} has more fields than the header`);
     const size = JSON.stringify(row).length + 1;
     if (segment.length > 0 && bytes + size > SEGMENT_BYTES) await flush();
     segment.push(row);
@@ -402,7 +409,7 @@ const resultValues = (
   return values;
 };
 
-/** 列の数を見出しにそろえる (足りない列は空、多い列は捨てる) */
+/** 列の数を見出しにそろえる (足りない列は空。見出しを超える列があり得るのは旧ジョブのみ) */
 const inputValues = (job: Job, row: readonly string[]) => job.header.map((_, j) => row[j] ?? "");
 
 /** セグメントの入力の行。入力のセグメントが無ければ null */
