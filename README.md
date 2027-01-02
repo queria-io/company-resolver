@@ -135,6 +135,32 @@ pnpm self-host
 - データの更新は自分で行います。その代わり、API の呼び出しに Queria への依存も料金もありません
 - API キーの照合は行いません。回数の上限は一括照合（`/v1/forward/batch`）と CSV の照合（`/v1/jobs`）の IP ごとの上限だけです。外に公開するときは、Cloudflare の WAF のレート制限などで上限をかけます
 
+## 事業所番号から運営法人の候補を調べる
+
+介護・障害福祉の事業所を一括で照合するときは、`worker/` で手元の法人名索引と運営法人の履歴を使えます。
+
+1. [開発手順](CONTRIBUTING.md)の `pnpm install` と `pnpm build:data` で依存関係と法人名索引を用意します。
+2. [事業所と運営法人の履歴](https://github.com/queria-io/dataset-mhlw/pull/67)の `mhlw.long_term_care.establishment_operators` または `mhlw.disability_welfare.establishment_operators` を全列、時点ごとに全事業所を含む Parquet として用意します。複数のファイルに分かれている場合は、同じ表の全ファイルを指すパターンを引用符で囲んで指定します。
+3. 入力の JSONL に原票のサービスコード、事業所番号、照合日、事業所名、事業所住所を記載します。番号には先頭のゼロや英字があるので文字列で渡します。
+
+```json
+{"service_code":"65","establishment_number":"0123456789","as_of":"2026-09-30","name":"○○事業所","address":"○○市中央"}
+```
+
+```sh
+pnpm --silent match:sites operators.parquet sites.jsonl public > candidates.jsonl
+```
+
+結果の `candidates` は法人番号を最大5件含みます。`relation` は原票を確認した時点と根拠、`name_search` は事業所名で照合した結果です。後者の `matched` はその名称での照合結果です。運営法人は自動確定しません。`conflict` が真なら台帳の候補と名称の確定先が異なります。原票で運営主体と時点を確認してください。
+
+`relation.observed_dates` は同じ法人番号を確認した連続する公表日を新しい順に並べています。`next_check_on` は次に確認すべき日です。運営の開始日・終了日や公表日の間の継続は分かりません。結果を再利用するときは `attribution` の出典・加工表示と利用条件も引き継いでください。
+
+### HTTP と CSV で照合する
+
+[Worker の準備](worker/README.md#運営法人の履歴を用意する)後、`GET /v1/establishments/resolve` に上記5項目をクエリで1回ずつ指定します。応答の `operator_version` は履歴のバージョンです。照合日は必須です。入力を URL に残したくない場合はローカル処理を利用してください。
+
+`POST /v1/jobs?mode=site` には同じ5項目を見出しにした CSV を送ります。結果は候補の先頭、名称検索の先頭、照合の根拠、競合の有無を別々の列で返します。番号は文字列として読み込んでください。入力不備は行ごとに `invalid` になります。通常のジョブと同じ方法で結果を取得できます。
+
 ## 開発
 
 テストの実行、手元で API を動かす方法、開発への参加の手順は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
@@ -142,5 +168,12 @@ pnpm self-host
 ## ライセンス
 
 ライセンスは [FSL-1.1-MIT](LICENSE.md) です。自分や自社のために使う・動かす・直すのは自由で、同じものを他社向けのサービスとして提供することだけを禁じます。各バージョンは公開から 2 年たつと MIT License になります。
+
+### 主な台帳で運営法人を確認できないとき
+
+- `municipal` は、介護の主な台帳に掲載がなく、[自治体の資料](worker/README.md#複数地域と同名法人を照合する)で事業所番号・名称・サービスが一致した場合の候補です。主な台帳より新しく照合日までに公表された資料を、次の確認日まで使います。`owner_basis` は記載番号と商号の照合（reported_number）、商号が一意（unique_name）、同名法人のうち本店の市区町村が一致（same_city）を区別します。
+- `notice_review` は、当該サービスの公示により台帳から法人を補わなかったことを示します。廃止・休止と同日競合を保留し、指定・再開後は有効な公表行を確認できるまで運営法人を引き継ぎません。名称検索の結果には以前の法人も含まれ得ます。`notice_action`、異動日（effective_on）、公表日（published_on）、原典を確認してください。
+- `related_service` は同じ制度・時点・事業所番号の別サービスで、法人番号がすべて有効かつ一意で、名称か住所が一致した場合の候補です。参照したサービスは HTTP では relation.supporting_service_code、CSV では supporting_service_code で確認できます。
+- municipal と related_service の推定は、運営法人の確定や法人番号の変更通知には使いません。法人番号が競合する場合は補完を見送ります。
 
 [Python で住所・法人を一括照合し、失敗した行から再開する例](examples/forward/)

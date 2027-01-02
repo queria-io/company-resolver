@@ -93,6 +93,7 @@ const schemas = {
     type: "object",
     required: ["dataset", "version", "attribution"],
     properties: {
+      operator_version: str("事業所の履歴のバージョン (mode=site)"),
       dataset: str("索引のデータセット (所有者/名前。queria/company_resolver)"),
       version: nstr("結果に使った索引のバージョン (データセットのバージョンの ID)"),
       reverse_version: str(
@@ -322,6 +323,106 @@ export const openapi = {
   },
   servers: [{ url: "https://company-resolver.queria.io" }],
   paths: {
+    "/v1/establishments/resolve": {
+      get: {
+        summary: "介護・障害福祉の事業所を照合して運営法人の候補を返す",
+        parameters: [
+          query(
+            "service_code",
+            { type: "string", pattern: "^[0-9]{2,3}$" },
+            "サービスコード",
+            true,
+          ),
+          query(
+            "establishment_number",
+            { type: "string", pattern: "^[0-9]{2}[0-9A-Z][0-9]{7}$" },
+            "事業所番号",
+            true,
+          ),
+          query(
+            "as_of",
+            { type: "string", format: "date" },
+            "台帳の照合日。法人登記の時点は索引のバージョンに従う",
+            true,
+          ),
+          query("name", { type: "string", maxLength: 200 }, "事業所名", true),
+          query("address", { type: "string", maxLength: 200 }, "事業所住所", true),
+        ],
+        responses: {
+          200: json(
+            {
+              type: "object",
+              required: [
+                "candidates",
+                "status",
+                "name_search",
+                "relation",
+                "version",
+                "operator_version",
+                "attribution",
+                "conflict",
+              ],
+              properties: {
+                candidates: { type: "array", maxItems: 5, items: str("法人番号") },
+                status: { type: "string", enum: ["candidates", "not_found"] },
+                conflict: { type: "boolean" },
+                operator_version: str("事業所履歴のバージョン"),
+                version: nstr("法人索引のバージョン"),
+                attribution: { type: "array", items: str() },
+                name_search: {
+                  ...schemas.Answer,
+                  required: ["status", "same_name_count", "results"],
+                },
+                relation: {
+                  type: "object",
+                  required: ["reason"],
+                  properties: {
+                    reason: {
+                      type: "string",
+                      enum: [
+                        "observed",
+                        "prior",
+                        "municipal",
+                        "notice_review",
+                        "related_service",
+                        "no_snapshot",
+                        "stale",
+                        "missing_site",
+                        "identity_conflict",
+                        "invalid_number",
+                        "unresolved_rows",
+                      ],
+                    },
+                    owner_basis: {
+                      type: "string",
+                      enum: ["unique_name", "reported_number", "same_city"],
+                    },
+                    notice_action: {
+                      type: "string",
+                      enum: ["designated", "closed", "suspended", "resumed", "conflict"],
+                    },
+                    effective_on: str("異動日"),
+                    published_on: str("公表日"),
+                    precision: { type: "string", enum: ["day", "month"] },
+                    supporting_service_code: str("参考にした別サービスのコード"),
+                    observed_dates: { type: "array", items: { type: "string", format: "date" } },
+                    observed_on: str("原票の基準日"),
+                    next_check_on: str("次の確認日。終了日ではない"),
+                    legal_entity_number: str(),
+                    corporate_name: nstr(),
+                    source_url: str(),
+                    source_sha256: str(),
+                  },
+                },
+              },
+            },
+            "確認用の候補。運営主体は自動確定しません",
+          ),
+          ...ERRORS,
+          503: error("事業所の履歴が使用できません (operator_unavailable)"),
+        },
+      },
+    },
     "/v1/forward": {
       get: {
         summary: "企業名から法人番号の候補を返す",
@@ -485,6 +586,11 @@ export const openapi = {
         description:
           "企業名と住所にはそれぞれ異なる空でない列名を使います。照合に使う列名が重複する場合や、データ行の列数が見出しより多い場合は 400 を返します。末尾の列が足りない場合は空欄で補います。",
         parameters: [
+          query(
+            "mode",
+            { type: "string", enum: ["site"] },
+            "事業所照合。事業所名と住所、service_code、establishment_number、as_of が必須。address_kind と併用不可。結果は確認用の候補",
+          ),
           query("name_column", { type: "string", default: "name" }, "企業名の列"),
           query(
             "address_column",
@@ -506,6 +612,7 @@ export const openapi = {
           content: { "text/csv": { schema: { type: "string" } } },
         },
         responses: {
+          503: error("事業所の履歴が使用できません (operator_unavailable)"),
           202: json(ref("Job"), "作ったジョブ"),
           ...ERRORS,
           403: error(
