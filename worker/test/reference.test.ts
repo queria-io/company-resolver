@@ -44,3 +44,14 @@ it("separates body, form, and location without guessing a municipality", () => {
   expect(auditReference({ ...row, address: "乙県□□市" }, [now], cities)).toEqual(["city_mismatch"]);
   expect(auditReference({ ...row, address: null }, [now], cities)).toEqual(["missing_city"]);
 });
+
+it("keeps a recognized abbreviation distinct from missing or conflicting forms", () => {
+  expect(auditReference({ ...row, name: "（医社）あおい" }, [now], cities)).toEqual([
+    "abbreviated_form",
+  ]);
+  expect(auditReference({ ...row, name: "(医財)あおい" }, [now], cities)).toEqual([
+    "abbreviated_form",
+    "form_mismatch",
+  ]);
+  expect(auditReference({ ...row, name: "(社)あおい" }, [now], cities)).toContain("missing_form");
+});

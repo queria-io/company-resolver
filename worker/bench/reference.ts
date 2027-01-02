@@ -15,13 +15,33 @@ function validNumber(id: string) {
 }
 
 // 参照台帳を点検するため、会社形態以外の明記された法人格も区別する。
+// 評価対象の照合器を変えても同じ基準で原票を監査できるよう、略記の対応を固定する。
+const forms = new Map([
+  ["医", "医療法人"],
+  ["医社", "医療法人社団"],
+  ["医財", "医療法人財団"],
+  ["学", "学校法人"],
+  ["福", "社会福祉法人"],
+  ["社福", "社会福祉法人"],
+  ["一社", "一般社団法人"],
+  ["一財", "一般財団法人"],
+  ["公財", "公益財団法人"],
+]);
+
 function splitName(name: string) {
-  const s = nfkc(name).replace(/\s/g, "");
+  const raw = nfkc(name).replace(/\s/g, "");
+  const alias = /^\(([^()]+)\)(?=.)/u.exec(raw);
+  const full = alias && !legalForm(raw) ? forms.get(alias[1]) : undefined;
+  const s = full && alias ? full + raw.slice(alias[0].length) : raw;
   const prefix =
     /^(社会医療法人|医療法人社団|医療法人財団|社会福祉法人|NPO法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人|学校法人)/u.exec(
       s,
     )?.[0];
-  return { form: prefix ?? legalForm(s), core: coreName(s.slice(prefix?.length ?? 0)) };
+  return {
+    abbreviated: !!full,
+    form: prefix ?? legalForm(s),
+    core: coreName(s.slice(prefix?.length ?? 0)),
+  };
 }
 
 export function auditReference(q: Query, records: RecordAtDate[], cities: City[]) {
@@ -31,7 +51,8 @@ export function auditReference(q: Query, records: RecordAtDate[], cities: City[]
   const latest = records.filter((r) => r.source !== "history");
   if (!latest.length) flags.push("history_only");
   if (latest.some((r) => r.source === "closed")) flags.push("closed");
-  const { form, core } = splitName(q.name);
+  const { form, core, abbreviated } = splitName(q.name);
+  if (abbreviated) flags.push("abbreviated_form");
   const address = normalizeAddress(q.address ?? "");
   const codes = new Set(citiesIn(address, cities).map((c) => c.local_government_code));
   const pref = cities.find((c) => address.startsWith(c.prefecture))?.prefecture;

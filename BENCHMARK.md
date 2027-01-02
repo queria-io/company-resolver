@@ -214,7 +214,7 @@ node --import tsx bench/reference-audit.ts queries.jsonl exact_names.parquet clo
 
 番号の形式・検査用数字の不一致は `invalid_number`、重複は `duplicate`、3表すべてにない番号は `absent` です。履歴だけにある番号は `history_only`、閉鎖した法人は `closed` として確認します。
 
-商号の本体と法人格の違いは `core_mismatch` と `form_mismatch` に分けます。会社以外は医療法人社団、学校法人などの正式表記を先頭から読み取ります。略称や省略は確認対象に残る場合があります。市区町村を特定できない場合は `missing_city` または `ambiguous_city` を付けます。都道府県だけ分かるときは都道府県まで比較します。
+商号の本体と法人格の違いは `core_mismatch` と `form_mismatch` に分けます。会社以外は医療法人社団、学校法人などの正式表記を先頭から読み取ります。先頭の（医）（医社）（医財）（学）（福）（社福）（一社）（一財）（公財）は正式な法人格で比較し、`abbreviated_form` を付けます。曖昧な略称や省略は確認対象に残します。市区町村を特定できない場合は `missing_city` または `ambiguous_city` を付けます。都道府県だけ分かるときは都道府県まで比較します。
 
 商号と地域が履歴の同じ行でのみそろう場合は `historical_pair`、それぞれ一致する行があっても同じ行でそろわない場合は `split_history` です。事業所と本店の違いや台帳の基準日の差でも不一致になります。番号は自動修正せず、確認対象も元の分母に残して採点します。
 
