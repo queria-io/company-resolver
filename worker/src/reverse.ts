@@ -13,7 +13,7 @@ export type FormerAddress = {
 /** 索引の旧所在地 (応答の FormerAddress に写す) */
 type FormerAddressRow = Omit<FormerAddress, "city"> & { city_and_county: string | null };
 
-/** 適格請求書発行事業者の登録。状態は as_of (国税庁の配布ファイルの作成日) の時点 */
+/** 適格請求書発行事業者の登録。状態は as_of (取り込んだ国税庁データの基準日) の時点 */
 export type Invoice = {
   /** T + 法人番号 */
   registration_number: string;
@@ -51,7 +51,7 @@ export type Company = {
   former_names: FormerName[];
   /** 旧所在地。古い順。until はその所在地でなくなった日 */
   former_addresses: FormerAddress[];
-  /** 適格請求書発行事業者の登録。登録したことのない法人は null */
+  /** 適格請求書発行事業者の登録。法人番号に対応する情報がない場合は null。未登録や失効を意味しません */
   invoice: Invoice | null;
 };
 
