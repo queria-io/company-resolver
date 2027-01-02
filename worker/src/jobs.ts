@@ -651,7 +651,7 @@ export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv):
       } else await processChunk(env, body);
       message.ack();
     } catch (e) {
-      console.error(e);
+      console.error(e instanceof TypeError ? "request type error" : "request failed");
       // dead letter のキューの処理は、R2 の一時的な失敗が収まるまで間を空けてやり直す (cloudflare.config.ts の maxRetries)
       message.retry(batch.queue === DEAD_LETTER_QUEUE ? { delaySeconds: 60 } : undefined);
     }
