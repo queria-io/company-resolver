@@ -50,6 +50,8 @@ export type JobMessage = { generation?: number } & (
 );
 
 export type Job = {
+  /** 受付時に出力形式を固定する。変更前に受け付けたジョブにはこの項目がない。 */
+  separate_candidates?: true;
   id: string;
   created_at: string;
   rows: number;
@@ -71,7 +73,7 @@ export type Job = {
 };
 
 /** 結果の CSV で、入力の列の後ろに追加する列 */
-const RESULT_COLUMNS = [
+const ORIGINAL_COLUMNS = [
   "legal_entity_number",
   "status",
   "same_name_count",
@@ -87,7 +89,12 @@ const RESULT_COLUMNS = [
   "legal_entity_status",
   "close_date",
   "successor_legal_entity_number",
-];
+] as const;
+const COMPANY_COLUMNS = ORIGINAL_COLUMNS.filter(
+  (column) => column !== "status" && column !== "same_name_count",
+);
+const RESULT_COLUMNS = [...ORIGINAL_COLUMNS, ...COMPANY_COLUMNS.map((name) => `candidate_${name}`)];
+const resultColumns = (job: Job) => (job.separate_candidates ? RESULT_COLUMNS : ORIGINAL_COLUMNS);
 
 const MAX_RESTARTS = 3;
 const runId = (job: Job) => (job.generation ? `${job.id}/runs/${job.generation}` : job.id);
@@ -209,14 +216,19 @@ const readJob = async (
   const first = await rows.next();
   if (first.done) return invalid("The CSV is empty");
   const header = first.value;
-  if (!header.includes(nameColumn)) return invalid(`The header has no ${nameColumn} column`);
-  if (addressColumn !== undefined && !header.includes(addressColumn)) {
-    return invalid(`The header has no ${addressColumn} column`);
+  const address = addressColumn ?? (header.includes("address") ? "address" : null);
+  // 同じ見出しの先頭を選ぶと、依頼者の意図とは別の企業名や住所で照合してしまう。
+  const unique = (column: string) =>
+    column.trim() !== "" && header.filter((name) => name === column).length === 1;
+  if (!unique(nameColumn)) return invalid("The name column must have a unique, non-empty header");
+  if (address !== null && (!unique(address) || address === nameColumn)) {
+    return invalid(
+      "The address column must have a unique, non-empty header distinct from the name column",
+    );
   }
   if (limit && !(await limit())) {
     return { error: "Too many jobs. Wait a little and call again", status: 429 };
   }
-  const address = addressColumn ?? (header.includes("address") ? "address" : null);
   let count = 0;
   let segment: string[][] = [];
   let bytes = 0;
@@ -237,6 +249,8 @@ const readJob = async (
     if (header.length > 1 && row.length === 1 && row[0] === "") continue;
     count += 1;
     if (count > MAX_ROWS) return invalid(`A job takes at most ${MAX_ROWS} rows`);
+    if (row.length > header.length)
+      return invalid(`Data row ${count} has more fields than the header`);
     const size = JSON.stringify(row).length + 1;
     if (segment.length > 0 && bytes + size > SEGMENT_BYTES) await flush();
     segment.push(row);
@@ -246,6 +260,7 @@ const readJob = async (
   if (segment.length > 0) await flush();
   if (count === 0) return invalid("The CSV has no rows to match");
   const job: Job = {
+    separate_candidates: true,
     id,
     created_at: new Date().toISOString(),
     rows: count,
@@ -366,42 +381,46 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
   };
 };
 
-/** 結果の列が空の行 (status だけ入れる) */
-const emptyValues = (status: string) => RESULT_COLUMNS.map((c) => (c === "status" ? status : null));
+/** 照合しなかった行や失敗した行には status だけを入れる。 */
+const emptyValues = (job: Job, status: "invalid" | "error") =>
+  resultColumns(job).map((column) => (column === "status" ? status : null));
 
-/**
- * 1 行の結果の列 (RESULT_COLUMNS の順)。照合しなかった行は status に invalid。郵便番号・丁目番地等・インボイスは、
- * 候補の 1 位の法人を逆引きした値 (company)
- */
 const resultValues = (
+  job: Job,
   answer: Answer | null,
   company: Company | null,
 ): (string | number | null)[] => {
-  if (!answer) return emptyValues("invalid");
+  if (!answer) return emptyValues(job, "invalid");
   const top = answer.results[0];
-  return [
-    top?.legal_entity_number ?? null,
-    answer.status,
-    answer.same_name_count,
-    top?.name ?? null,
-    company?.postal_code ?? null,
-    top?.prefecture ?? null,
-    top?.city ?? null,
-    company?.street_number ?? null,
-    top?.local_government_code ?? null,
-    top?.evidence.name ?? null,
-    company?.invoice?.registration_number ?? null,
-    company?.invoice?.status ?? null,
-    top?.status ?? null,
-    top?.close_date ?? null,
-    top?.successor_legal_entity_number ?? null,
-  ];
+  const fields = {
+    legal_entity_number: top?.legal_entity_number ?? null,
+    resolved_name: top?.name ?? null,
+    postal_code: company?.postal_code ?? null,
+    prefecture: top?.prefecture ?? null,
+    city: top?.city ?? null,
+    street_number: company?.street_number ?? null,
+    local_government_code: top?.local_government_code ?? null,
+    name_evidence: top?.evidence.name ?? null,
+    invoice_registration_number: company?.invoice?.registration_number ?? null,
+    invoice_status: company?.invoice?.status ?? null,
+    legal_entity_status: top?.status ?? null,
+    close_date: top?.close_date ?? null,
+    successor_legal_entity_number: top?.successor_legal_entity_number ?? null,
+  };
+  // 旧ジョブは処理済みのチャンクと列数・意味をそろえる。
+  const confirmed = !job.separate_candidates || answer.status === "matched";
+  const values = ORIGINAL_COLUMNS.map((column) => {
+    if (column === "status" || column === "same_name_count") return answer[column];
+    return confirmed ? fields[column] : null;
+  });
+  if (job.separate_candidates) {
+    const candidate = answer.status === "ambiguous" || answer.status === "candidates";
+    for (const column of COMPANY_COLUMNS) values.push(candidate ? fields[column] : null);
+  }
+  return values;
 };
 
-/** 照合できなかった行の結果の列 */
-const ERROR_VALUES = emptyValues("error");
-
-/** 列の数を見出しにそろえる (足りない列は空、多い列は捨てる) */
+/** 列の数を見出しにそろえる (足りない列は空。見出しを超える列があり得るのは旧ジョブのみ) */
 const inputValues = (job: Job, row: readonly string[]) => job.header.map((_, j) => row[j] ?? "");
 
 /** セグメントの入力の行。入力のセグメントが無ければ null */
@@ -563,7 +582,7 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
     const at = inputs[i] ? next++ : -1;
     return csvLine([
       ...inputValues(job, row),
-      ...resultValues(at < 0 ? null : answers[at], at < 0 ? null : companies[at]),
+      ...resultValues(job, at < 0 ? null : answers[at], at < 0 ? null : companies[at]),
     ]);
   });
   await env.JOBS.put(chunkKey(runId(job), segment, chunk), lines.join(""), {
@@ -621,7 +640,7 @@ export const failMessage = async (env: JobEnv, message: JobMessage): Promise<voi
         : Array.from({ length: count }, () => []));
     await env.JOBS.put(
       key,
-      rows.map((row) => csvLine([...inputValues(job, row), ...ERROR_VALUES])).join(""),
+      rows.map((row) => csvLine([...inputValues(job, row), ...emptyValues(job, "error")])).join(""),
     );
   }
   await completeSegment(env, job, message.segment);
@@ -660,7 +679,9 @@ export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStrea
   return new ReadableStream({
     async pull(controller) {
       if (segment < 0) {
-        controller.enqueue(encoder.encode(`\uFEFF${csvLine([...job.header, ...RESULT_COLUMNS])}`));
+        controller.enqueue(
+          encoder.encode(`\uFEFF${csvLine([...job.header, ...resultColumns(job)])}`),
+        );
       } else if (segment < job.segment_rows.length) {
         const object = await env.JOBS.get(resultKey(runId(job), segment));
         if (!object) {
