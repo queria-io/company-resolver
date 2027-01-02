@@ -36,6 +36,7 @@ export type Input = {
  */
 export const RULES = [
   "exact_first",
+  "historical_conflict",
   "legal_form",
   "city_match",
   "city_search",
@@ -50,6 +51,7 @@ export const RULES = [
 export type Rule = (typeof RULES)[number];
 
 export type Row = {
+  historical_conflict?: boolean;
   local_government_code: string | null;
   legal_entity_number: string;
   legal_form: string | null;
@@ -111,6 +113,7 @@ export type QueryKind = {
 };
 
 export type Answer = {
+  historical_conflict?: true;
   status: Status;
   /** 入力と商号・法人格が同じ法人の数 (住所の市区町村が分かればその中の数)。数えられないときは null */
   same_name_count: number | null;
@@ -403,6 +406,25 @@ const confirmSite = (q: Query, exact: readonly Row[], answer: Answer): Answer =>
   return unique && top.evidence.city === "exact" && top.evidence.name !== "parent"
     ? answer
     : { ...answer, status: "candidates" };
+};
+
+/** 入力と同じ商号・法人格と市区町村を、別の法人が以前に使っていた場合は確定しない。 */
+const reviewHistory = (q: Query, exact: readonly Row[], answer: Answer): Answer => {
+  if (!q.on("historical_conflict") || answer.status !== "matched") return answer;
+  const [top] = answer.results;
+  if (
+    top.evidence.city !== "exact" ||
+    !exact.some(
+      (p) =>
+        p.historical_conflict &&
+        p.legal_entity_number === top.legal_entity_number &&
+        (p.former ?? null) === (top.former_name ?? null) &&
+        q.legalOk(p) &&
+        q.cityOk(p),
+    )
+  )
+    return answer;
+  return { ...answer, status: "candidates", historical_conflict: true };
 };
 
 /** city_match: 住所の市区町村が分かるときは、市区町村まで一致して初めて一致とみなす */
@@ -755,7 +777,11 @@ export const forwardMany = async (
   for (const [i, q] of queries.entries()) {
     const byExact = answerByExact(q, cityOf, rows[i]);
     const closed = closures[i];
-    const found = byExact && confirmSite(q, rows[i], reviewClosed(q, cityOf, byExact, closed));
+    const review = (answer: Answer) => {
+      const active = reviewClosed(q, cityOf, answer, closed);
+      return reviewHistory(q, rows[i], confirmSite(q, rows[i], active));
+    };
+    const found = byExact && review(byExact);
     const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
       by,
       status,
@@ -776,11 +802,7 @@ export const forwardMany = async (
           )
         : null,
     ]);
-    const answer = confirmSite(
-      q,
-      rows[i],
-      reviewClosed(q, cityOf, answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner), closed),
-    );
+    const answer = review(answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner));
     note?.(kind("text", answer.status));
     answers.push(answer);
   }

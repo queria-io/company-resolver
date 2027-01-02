@@ -31,3 +31,6 @@ columns:
   - name: town
     title: 町字の番号
     description: "本店所在地の町字の番号（names.company_names の town）。町字が無ければ NULL"
+  - name: historical_conflict
+    title: 別法人の過去の商号・所在地との重複
+    description: "商号の本体、法人格、市区町村が別法人の変更前の記録と一致するか。承継の有無は示さない"

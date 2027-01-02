@@ -513,6 +513,40 @@ describe("/v1/forward の住所の種類 (address_kind)", () => {
   });
 });
 
+describe("過去の商号と市区町村の重複", () => {
+  it("存続法人が一意でも旧所在地と競合すれば上限や検索経路によらず保留する", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const client = {
+      ...read,
+      exact_names: {
+        ...read.exact_names,
+        byName: async (key: string) =>
+          (await read.exact_names.byName(key)).map((row) => ({
+            ...row,
+            historical_conflict: true,
+          })),
+      },
+    } as Client;
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2", limit: 1 };
+    for (const off of [new Set<Rule>(), new Set<Rule>(["exact_first"])]) {
+      const answer = await forwardOf(client, cities, input, off);
+      expect(answer).toMatchObject({
+        status: "candidates",
+        historical_conflict: true,
+        same_name_count: 1,
+        results: [{ legal_entity_number: "1000000000017", successor_legal_entity_number: null }],
+      });
+    }
+    expect((await forwardOf(client, cities, input, new Set(["historical_conflict"]))).status).toBe(
+      "matched",
+    );
+    expect(await forwardOf(client, cities, { name: input.name })).not.toHaveProperty(
+      "historical_conflict",
+    );
+  });
+});
+
 describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
   it("商号が同じ閉鎖した法人を、閉鎖日と承継先つきで候補の先頭に返し、matched にしない", async () => {
     const answer = await forward({ name: "旧クエリア株式会社", address: "東京都千代田区" });

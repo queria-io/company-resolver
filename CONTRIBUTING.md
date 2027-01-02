@@ -41,3 +41,11 @@ curl -G http://localhost:8787/v1/forward --data-urlencode "name=トヨタ自動�
 
 - コミットメッセージは [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/) で書きます
 - [DESIGN.md](DESIGN.md) の観点（精度・処理速度とメモリ使用量・データモデル・説明可能性）への影響を PR に書きます
+
+## 変更前の商号と市区町村を確認する索引
+
+`forward.exact_names` に `historical_conflict` が必要です。変更前の索引と新しい読み取りコードを組み合わせると、論理スキーマの検査で失敗します。逆の組み合わせも避けます。
+
+- データの作成時は `historical_names` と `exact_names` を同じ法人番号の版から作ります。過去の商号と過去の住所を別々に集めて組み合わせると、実在しなかった組が生じます。
+- `uv run python worker/test/test_history.py` で同一法人、別法人、法人格、市区町村、訂正を検査します。小さな索引を再生成した後に Worker のテストを実行します。
+- 切り替え時は新しいデータの版から索引を作り直し、読み取りコードと同じ組で検査します。外部の索引を使う場合は既存の参照先を上書きせず、別の保存先で確認してから参照先とコードを一緒に切り替えます。復旧時も直前のコードと索引の組に戻します。
