@@ -143,6 +143,12 @@ export const normalizeAddress = (address: string): string =>
 export const legalForm = (name: string): string | null =>
   LEGAL_FORMS.find(([full, short]) => name.includes(full) || name.includes(short))?.[0] ?? null;
 
+/** 法人格が 1 つだけなら、その直前までの商号を返す。前株などは空文字。 */
+export const beforeLegalForm = (name: string): string | null => {
+  const [form, next] = name.matchAll(LEGAL_FORM_PATTERN);
+  return form && !next ? coreName(name.slice(0, form.index)) : null;
+};
+
 const largeKana = (s: string): string =>
   Array.from(s, (c) => {
     const i = SMALL_KANA.indexOf(c);
@@ -153,12 +159,43 @@ const largeKana = (s: string): string =>
 export const coreName = (name: string): string =>
   largeKana(name.replace(LEGAL_FORM_PATTERN, "").replace(SEPARATORS, "").toUpperCase());
 
+// 索引は会社以外の法人格を商号に残している。入力だけを正式な接頭辞に揃え、
+// 「(社)」「(財)」のように複数の法人格を指す略記は展開しない。
+const ORGANIZATION_ALIASES = new Map([
+  ["(医)", "医療法人"],
+  ["(医社)", "医療法人社団"],
+  ["(医財)", "医療法人財団"],
+  ["(学)", "学校法人"],
+  ["(福)", "社会福祉法人"],
+  ["(社福)", "社会福祉法人"],
+  ["(一社)", "一般社団法人"],
+  ["(一財)", "一般財団法人"],
+  ["(公財)", "公益財団法人"],
+]);
+
+export const inputCore = (name: string): string => {
+  const core = coreName(name);
+  if (!core.startsWith("(")) return core;
+  const prefix = core.slice(0, core.indexOf(")") + 1);
+  const full = ORGANIZATION_ALIASES.get(prefix);
+  return full && core.length > prefix.length && !legalForm(name)
+    ? full + core.slice(prefix.length)
+    : core;
+};
+
+// 長い接頭辞から比べ、医療法人社団と医療法人財団などを区別する。
+const ORGANIZATION_PREFIX =
+  /^(社会医療法人|医療法人社団|医療法人財団|医療法人|学校法人|社会福祉法人|NPO法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人)/u;
+
+export const organizationForm = (core: string): string | null =>
+  ORGANIZATION_PREFIX.exec(core)?.[0] ?? null;
+
 /**
  * 候補の検索 (/v1/autocomplete) の文字列: 商号の本体の平仮名を片仮名にする (macros/normalize.sql の kana_key)。
  * 平仮名の入力でも、片仮名の商号とフリガナを引けるようにする
  */
 export const kanaKey = (name: string): string =>
-  Array.from(coreName(nfkc(name)), (c) => {
+  Array.from(inputCore(nfkc(name)), (c) => {
     const code = c.codePointAt(0) ?? 0;
     return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : c;
   }).join("");
