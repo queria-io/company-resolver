@@ -217,3 +217,15 @@ node --import tsx bench/reference-audit.ts queries.jsonl exact_names.parquet clo
 商号の本体と法人格の違いは `core_mismatch` と `form_mismatch` に分けます。会社以外は医療法人社団、学校法人などの正式表記を先頭から読み取ります。略称や省略は確認対象に残る場合があります。市区町村を特定できない場合は `missing_city` または `ambiguous_city` を付けます。都道府県だけ分かるときは都道府県まで比較します。
 
 商号と地域が履歴の同じ行でのみそろう場合は `historical_pair`、それぞれ一致する行があっても同じ行でそろわない場合は `split_history` です。事業所と本店の違いや台帳の基準日の差でも不一致になります。番号は自動修正せず、確認対象も元の分母に残して採点します。
+
+### 事業所名と運営法人名を比較する
+
+WAM NET で事業所と法人の情報が同じ行にある場合、次の手順で 2 通りの入力を作れます。`cohort.jsonl` は対象法人を 1 社 1 行にした評価入力です。出力先には新しいディレクトリを指定します。
+
+```sh
+python3 bench/wam_sites.py cohort.jsonl paired 11.zip 22.zip 46.zip
+pnpm exec tsx bench/run.ts paired/site.jsonl public
+pnpm exec tsx bench/run.ts paired/operator.jsonl public
+```
+
+事業所名と法人名が異なり、住所の表記も異なる行をファイル順に 1 法人 1 件選びます。どちらの入力も事業所住所と `address_kind=site` を渡します。法人番号は標本選択と採点にだけ使います。住所の文字列の違いには表記揺れも含まれます。運営法人名を得られる場合の成績と事業所名だけの成績を分けてください。運営法人の交代や台帳の誤記は別途確認が必要です。原票と出力は手元だけで扱います。

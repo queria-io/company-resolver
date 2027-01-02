@@ -18,7 +18,7 @@ function validNumber(id: string) {
 function splitName(name: string) {
   const s = nfkc(name).replace(/\s/g, "");
   const prefix =
-    /^(社会医療法人|医療法人社団|医療法人財団|社会福祉法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人|学校法人)/u.exec(
+    /^(社会医療法人|医療法人社団|医療法人財団|社会福祉法人|NPO法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人|学校法人)/u.exec(
       s,
     )?.[0];
   return { form: prefix ?? legalForm(s), core: coreName(s.slice(prefix?.length ?? 0)) };
