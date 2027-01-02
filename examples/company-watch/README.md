@@ -104,7 +104,7 @@ python osaka_notices.py ./gazettes > osaka-notices.jsonl
 python notices.py --db welfare.sqlite --as-of 2026-06-30 welfare.csv osaka-notices.jsonl
 ```
 
-Python 3.11 以降、curl、Poppler の pdftotext を使います。取得対象は大阪市公報の[2026年4月30日](https://www.city.osaka.lg.jp/koho/20260430.html)と[5月29日](https://www.city.osaka.lg.jp/koho/20260529.html)の指定障害福祉サービスに関する別紙4件です。[大阪市の利用条件](https://www.city.osaka.lg.jp/main/site_policy/0000000124.html)に従い、指定・廃止をサービス別に分割した結果に出典と加工表示を添えます。原票の URL、ハッシュと行数を固定しています。新しい公報は自動取得しません。
+Python 3.11 以降、curl、Poppler の pdftotext を使います。取得対象は大阪市公報の[2026年4月30日](https://www.city.osaka.lg.jp/koho/20260430.html)と[5月29日](https://www.city.osaka.lg.jp/koho/20260529.html)の指定障害福祉サービスに関する別紙4件です。[大阪市の利用条件](https://www.city.osaka.lg.jp/main/site_policy/0000000124.html)に従い、指定・廃止をサービス別に分割した結果に出典と加工表示を添えます。原票の URL、ハッシュと行数を固定しています。このコマンドは固定した4件の再検証用です。今後の公報は[大阪市公報の差分取得](OSAKA.md)の手順で自動取得できます。
 
 ### 休止・再開の手元での検証
 

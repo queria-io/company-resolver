@@ -46,6 +46,7 @@ CODES = {
     "生活介護": "22",
     "短期入所": "24",
     "共同生活援助": "33",
+    "自立訓練(機能訓練)": "41",
     "自立訓練(生活訓練)": "42",
     "就労選択支援": "43",
     "就労継続支援(A型)": "45",
@@ -105,23 +106,40 @@ def extract(folder):
             raise ValueError(f"review changed source {source}")
         if not path.exists():
             path.write_bytes(data)
-        text = subprocess.check_output(
-            ["pdftotext", "-layout", "-", "-"], input=data
-        ).decode()
-        events = list(parse(text, action))
-        if len(events) != {"17074": 96, "17075": 34, "17277": 147, "17278": 40}[doc]:
-            raise ValueError("check pdftotext extraction against the pinned annex")
-        for service, number, day in events:
-            yield dict(
-                service_code=service,
-                establishment_number=number,
-                effective_on=day,
-                published_on=published,
-                action=action,
-                source_url=source,
-                source_sha256=digest,
-                attribution=f"大阪市公報別紙（大阪市、{source}）を加工して作成",
-            )
+        yield from decode(data, published, action, source, digest)
+
+
+def decode(data, published, action, source, digest):
+    text = subprocess.check_output(
+        ["pdftotext", "-layout", "-", "-"], input=data, timeout=30
+    ).decode()
+    doc = source.split("/")[-2]
+    events = list(parse(text, action))
+    if doc in ANNEXES and (
+        ANNEXES[doc] != (published, action, digest)
+        or len(events) != {"17074": 96, "17075": 34, "17277": 147, "17278": 40}[doc]
+    ):
+        raise ValueError("check extraction against the pinned annex")
+    if (
+        len(re.findall(r"(?m)^\s*①", text))
+        != len(re.findall(r"(?m)^\s*⑥\s+[0-9]{10}\s*$", text)) + 1
+    ):
+        raise ValueError("check record boundaries")
+    if any(
+        len(field.strip().splitlines()) != 1 for field in re.findall("④ ([^⑤]+)⑤", text)
+    ):
+        raise ValueError("check service line wrapping")
+    for service, number, day in events:
+        yield {
+            "service_code": service,
+            "establishment_number": number,
+            "effective_on": day,
+            "published_on": published,
+            "action": action,
+            "source_url": source,
+            "source_sha256": digest,
+            "attribution": f"大阪市公報別紙（大阪市、{source}）を加工して作成",
+        }
 
 
 if __name__ == "__main__":
