@@ -5,7 +5,8 @@ import { nameCandidates, type TextCandidates, type TextMatch } from "./name-sear
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
 import {
-  coreName,
+  inputCore,
+  organizationForm,
   legalForm,
   levenshtein,
   nfkc,
@@ -311,6 +312,8 @@ export type Query = {
   cityOk: (p: { local_government_code: string | null }) => boolean;
 };
 
+const rowForm = (p: Row) => p.legal_form ?? organizationForm(p.core);
+
 /** 照合の結果を応答の形にする */
 const answerOf = (
   q: Query,
@@ -341,7 +344,7 @@ const answerOf = (
         name:
           label ??
           (ed > 0 ? `edit(${ed})` : p.former ? "former" : name === p.name ? "exact" : "normalized"),
-        legal_form: lf === null ? "missing" : lf === p.legal_form ? "exact" : "mismatch",
+        legal_form: lf === null ? "missing" : lf === rowForm(p) ? "exact" : "mismatch",
         city: !input.address || cityCodes.size === 0 ? "missing" : cityOk ? "exact" : "mismatch",
         town:
           q.town === null || p.town == null || !cityOk
@@ -371,7 +374,8 @@ const restAfterCity = (address: string, city: City): string | null => {
 const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>): Query => {
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
-  const lf = legalForm(name);
+  const core = inputCore(name);
+  const lf = legalForm(name) ?? organizationForm(core);
   const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
@@ -381,11 +385,11 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     on,
     name,
     lf,
-    core: coreName(name),
+    core,
     cityCodes,
     town: rest === null ? null : townOf(rest),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
-    legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
+    legalOk: (p) => !on("legal_form") || lf === null || lf === rowForm(p),
     cityOk: (p) => p.local_government_code !== null && cityCodes.has(p.local_government_code),
   };
 };
@@ -809,11 +813,9 @@ const answerByFuzzy = (
         townOk(q, r.p) &&
         !r.p.close_date &&
         !r.p.former &&
-        r.p.core.replace(
-          /^(社会福祉法人|特定非営利活動法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|医療法人|学校法人)/u,
-          "",
-        ) === q.core &&
-        r.p.core !== q.core,
+        r.p.legal_form === null &&
+        r.p.core !== q.core &&
+        r.p.core.slice(organizationForm(r.p.core)?.length ?? 0) === q.core,
     );
     if (rival)
       return answerOf(q, cityOf, "candidates", sameCount, [

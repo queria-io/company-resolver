@@ -528,6 +528,43 @@ describe("/v1/forward の住所の種類 (address_kind)", () => {
   });
 });
 
+it("医療法人の略記を展開し、同じ商号の会社と区別する", async () => {
+  const core = "医療法人社団架空会";
+  const active = {
+    legal_entity_number: "1000000000001",
+    legal_form: null,
+    name: core,
+    core,
+    former: null,
+    local_government_code: null,
+  };
+  const read = {
+    closed_names: { byName: async () => [] },
+    exact_names: {
+      byName: async (key: string) =>
+        key === core
+          ? [
+              {
+                ...active,
+                legal_entity_number: "1000000000002",
+                legal_form: "株式会社",
+                name: "株式会社" + core,
+              },
+              active,
+            ]
+          : [],
+      byText: { terms: async () => [] },
+    },
+  } as unknown as Client;
+  const answer = await forwardOf(read, [], { name: "（医社）架空会" });
+  expect(answer.status).toBe("matched");
+  expect(answer.results[0]).toMatchObject({
+    name: core,
+    evidence: { name: "normalized", legal_form: "exact" },
+  });
+  expect(answer.results[1].evidence.legal_form).toBe("mismatch");
+});
+
 it("法人格のない入力で町字が他の法人格の候補にだけ合う場合は保留する", async () => {
   const cities = [
     { local_government_code: "131024", prefecture: "東京都", city_and_county: "中央区" },
