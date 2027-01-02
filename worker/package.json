@@ -14,7 +14,7 @@
     "index:stg": "SDB_HOST=r2 sdb deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check": "oxlint && oxfmt --check .",
+    "check": "node scripts/check-log-privacy.mjs && oxlint && oxfmt --check .",
     "fix": "oxlint --fix && oxfmt ."
   },
   "dependencies": {
