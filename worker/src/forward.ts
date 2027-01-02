@@ -40,6 +40,7 @@ export const RULES = [
   "omitted_form",
   "legal_form",
   "city_match",
+  "prefecture_rank",
   "city_search",
   "score",
   "same_name_candidates",
@@ -271,10 +272,20 @@ const keptFirst = (a: Row, b: Row) =>
 const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 一致度が同じなら編集距離の小さい商号を優先する。 */
-const topByScore = (matches: readonly TextMatch[], core: string) => {
+const topByScore = (
+  matches: readonly TextMatch[],
+  core: string,
+  inPrefecture: (row: Row) => boolean,
+) => {
   const ranked = matches
     .map(({ row, score }) => ({ row, score, key: rowKey(row), ed: levenshtein(core, row.core) }))
-    .sort((a, b) => b.score - a.score || a.ed - b.ed || a.key.localeCompare(b.key));
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.ed - b.ed ||
+        Number(inPrefecture(b.row)) - Number(inPrefecture(a.row)) ||
+        a.key.localeCompare(b.key),
+    );
   // 上位 COMPARE_TOP 社の商号を、旧商号の行も含めて残す (1 社が今の商号と旧商号で枠を 2 つ使わないように)
   const companies = new Set<string>();
   return ranked.filter(({ row }) => {
@@ -695,15 +706,29 @@ const answerByFuzzy = (
       rows.set(key, row);
     }
   }
+  // 都道府県名だけの入力では、同点の同名候補の順序だけを変える。
+  // 事業所の県から本店を推測しない。全国の同名件数と市区町村の根拠を維持する。
+  const pref =
+    q.on("prefecture_rank") && !addressIs(q, "site") && !q.cityCodes.size && q.input.address
+      ? normalizeAddress(q.input.address)
+      : null;
+  const inPrefecture = (p: Row) =>
+    !!pref &&
+    p.core === q.core &&
+    q.legalOk(p) &&
+    p.local_government_code !== null &&
+    cityOf.get(p.local_government_code)?.prefecture === pref;
   const general = topByScore(
     [...scores].map(([key, score]) => ({ row: rows.get(key)!, score })),
     q.core,
+    inPrefecture,
   );
   const local = topByScore(
     q.on("city_search") && q.cityCodes.size
       ? candidates.filtered.map((hit) => ({ row: rows.get(rowKey(hit.row))!, score: hit.score }))
       : [],
     q.core,
+    inPrefecture,
   );
   // score: 入力が商号の先頭と一致して後ろに文字が続く候補 (末尾が欠けた入力)
   const prefixed = (p: Row) =>
@@ -734,6 +759,7 @@ const answerByFuzzy = (
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
         b.score - a.score ||
+        Number(inPrefecture(b.p)) - Number(inPrefecture(a.p)) ||
         a.p.legal_entity_number.localeCompare(b.p.legal_entity_number),
     );
   // 今の商号と旧商号の両方で候補になった法人は、前に並んだ方だけを残す

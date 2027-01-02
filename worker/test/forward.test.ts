@@ -106,6 +106,21 @@ describe("citiesIn", () => {
       evidence: { city: "exact", town: "exact" },
     });
 
+    const partial = { name: "社会福祉法人架空福祉", address: "沖縄県", limit: 1 };
+    const ranked = await forwardOf(stub, cities, partial);
+    expect(ranked.status).toBe("ambiguous");
+    expect(ranked.results[0]).toMatchObject({
+      prefecture: "沖縄県",
+      evidence: { city: "missing" },
+    });
+    for (const input of [
+      { ...partial, address: "沖縄県不明" },
+      { ...partial, address_kind: "site" as const },
+    ]) {
+      const unchanged = await forwardOf(stub, cities, input);
+      expect(unchanged).toEqual(await forwardOf(stub, cities, input, new Set(["prefecture_rank"])));
+    }
+
     const variant = await forwardOf(
       stub,
       cities.map((c) => ({ ...c, city_and_county: c.city_and_county.replace("嘉手納", "聖籠") })),
