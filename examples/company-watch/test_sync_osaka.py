@@ -98,3 +98,55 @@ class Discovery(TestCase):
         (self.folder / result["data_file"]).write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "corrupt"):
             self.run_sync()
+
+    def test_weekly_replacement_and_recovery(self):
+        self.run_sync()
+        url = next(k for k in self.pages if k.endswith(".pdf"))
+        before = self.pointer.read_bytes()
+        original = self.pages[url]
+        self.pages[url] = b"%PDF-changed"
+        self.run_sync()
+        with self.assertRaisesRegex(ValueError, "replaced"):
+            update(self.folder, self.pages.__getitem__, "2026-06-08")
+        self.assertEqual(before, self.pointer.read_bytes())
+        self.assertEqual(
+            json.loads((self.folder / "review.json").read_bytes())["url"], url
+        )
+        self.pages[url] = original
+        self.run_sync()
+        self.assertFalse((self.folder / "review.json").exists())
+
+    def test_legacy_removed_annex_and_link_change(self):
+        self.run_sync()
+        url = ROOT + "20260430.html"
+        self.pages[url] = "大阪市公報 令和8年4月30日発行分</html>".encode()
+        with self.assertRaisesRegex(ValueError, "links changed"):
+            update(self.folder, self.pages.__getitem__, "2026-06-01", True)
+        state = json.loads(self.pointer.read_bytes())
+        del state["issue_sources"], state["audited_on"]
+        self.pointer.write_text(json.dumps(state))
+        with self.assertRaisesRegex(ValueError, "annex missing"):
+            self.run_sync()
+
+    def test_separate_errata_and_replaced_main_pdf(self):
+        url = ROOT + "20260430.html"
+        main = ROOT + "cmsfiles/0000012/12345/12345.pdf"
+        self.pages[main] = b"%PDF-main"
+        original = self.pages[url]
+
+        def link(title):
+            self.pages[url] = (
+                original + f'<a href="{main}">{title}（PDF形式）</a>'.encode()
+            )
+
+        self.pages[url] = original.replace(
+            "指定障害".encode(), f'<a href="{main}">指定障害'.encode()
+        )
+        self.run_sync()
+        self.pages[main] = b"%PDF-modified"
+        with self.assertRaisesRegex(ValueError, "links changed"):
+            update(self.folder, self.pages.__getitem__, "2026-06-01", True)
+        link("正誤表")
+        self.extractor.return_value = "障 害 福 祉".encode()
+        with self.assertRaisesRegex(ValueError, "possible correction"):
+            self.run_sync()
