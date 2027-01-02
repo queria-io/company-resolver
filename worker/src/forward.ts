@@ -5,7 +5,9 @@ import { nameCandidates, type TextCandidates, type TextMatch } from "./name-sear
 import { perVersion } from "./per-version";
 import { toDate } from "./reverse";
 import {
-  coreName,
+  inputCore,
+  organizationForm,
+  beforeLegalForm,
   legalForm,
   levenshtein,
   nfkc,
@@ -36,12 +38,16 @@ export type Input = {
  */
 export const RULES = [
   "exact_first",
+  "historical_conflict",
+  "omitted_form",
   "legal_form",
   "city_match",
+  "prefecture_rank",
   "city_search",
   "score",
   "same_name_candidates",
   "prefix_owner",
+  "site_owner",
   "former_name",
   "town_match",
   "closed_company",
@@ -50,6 +56,7 @@ export const RULES = [
 export type Rule = (typeof RULES)[number];
 
 export type Row = {
+  historical_conflict?: boolean;
   local_government_code: string | null;
   legal_entity_number: string;
   legal_form: string | null;
@@ -111,6 +118,7 @@ export type QueryKind = {
 };
 
 export type Answer = {
+  historical_conflict?: true;
   status: Status;
   /** 入力と商号・法人格が同じ法人の数 (住所の市区町村が分かればその中の数)。数えられないときは null */
   same_name_count: number | null;
@@ -214,14 +222,14 @@ type Owner = { company: Row[] | null; parent: Parent };
  */
 const ownerOf = async (
   core: string,
-  bodies: PublicBodies,
+  parent: Parent,
   byName: (prefix: string) => Promise<Row[]>,
+  tailLength = 1,
 ): Promise<Owner | null> => {
-  const parent = parentsOf(core, bodies);
   const chars = Array.from(core);
   const lengths: number[] = [];
   for (
-    let n = Math.min(chars.length - 1, MAX_OWNER_PREFIX);
+    let n = Math.min(chars.length - tailLength, MAX_OWNER_PREFIX);
     n > parent.length && n >= MIN_OWNER_PREFIX;
     n--
   )
@@ -238,6 +246,28 @@ const ownerOf = async (
     if (rows) return { company: firstPerCompany(rows.sort(keptFirst), (p) => p), parent };
   }
   return parent.bodies.length > 0 ? { company: null, parent } : null;
+};
+
+/** 法人格を含む支店名では、機関に寄せず、法人格が同じ現在の商号だけを候補にする。
+ * 長く一致する別会社を飛ばして短い商号に寄せないよう、最長一致を調べてから絞る。 */
+const inputOwner = async (read: Client, q: Query): Promise<Owner | null> => {
+  const lookup = (key: string) => byName(read, q, key);
+  if (!legalForm(q.name)) {
+    if (!q.on("prefix_owner")) return null;
+    return ownerOf(q.core, parentsOf(q.core, await loadPublicBodies(read)), lookup);
+  }
+  if (!q.on("site_owner")) return null;
+  const suffix = /(?:支店|支社|営業所|事業所|出張所|工場)$/u.exec(q.name.trimEnd());
+  if (!suffix) return null;
+  const head = beforeLegalForm(q.name);
+  if (head === null) return null;
+  const parent = { bodies: [], length: 0 };
+  // 後株などは法人格の位置で区切れる。前株などは事業所の種別を除き、最長一致を調べる。
+  const owners = head
+    ? await lookup(head)
+    : (await ownerOf(q.core, parent, lookup, suffix[0].length))?.company;
+  const company = owners?.filter((p) => !p.former && p.legal_form === q.lf);
+  return company?.length ? { company, parent } : null;
 };
 
 export type Ranked = { p: Row; ed: number; cityOk: boolean; label?: string };
@@ -267,10 +297,20 @@ const keptFirst = (a: Row, b: Row) =>
 const rowKey = (p: Row) => `${p.legal_entity_number}\t${p.core}\t${p.legal_form ?? ""}`;
 
 /** 一致度が同じなら編集距離の小さい商号を優先する。 */
-const topByScore = (matches: readonly TextMatch[], core: string) => {
+const topByScore = (
+  matches: readonly TextMatch[],
+  core: string,
+  inPrefecture: (row: Row) => boolean,
+) => {
   const ranked = matches
     .map(({ row, score }) => ({ row, score, key: rowKey(row), ed: levenshtein(core, row.core) }))
-    .sort((a, b) => b.score - a.score || a.ed - b.ed || a.key.localeCompare(b.key));
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.ed - b.ed ||
+        Number(inPrefecture(b.row)) - Number(inPrefecture(a.row)) ||
+        a.key.localeCompare(b.key),
+    );
   // 上位 COMPARE_TOP 社の商号を、旧商号の行も含めて残す (1 社が今の商号と旧商号で枠を 2 つ使わないように)
   const companies = new Set<string>();
   return ranked.filter(({ row }) => {
@@ -295,6 +335,8 @@ export type Query = {
   legalOk: (p: Row) => boolean;
   cityOk: (p: { local_government_code: string | null }) => boolean;
 };
+
+const rowForm = (p: Row) => p.legal_form ?? organizationForm(p.core);
 
 /** 照合の結果を応答の形にする */
 const answerOf = (
@@ -326,7 +368,7 @@ const answerOf = (
         name:
           label ??
           (ed > 0 ? `edit(${ed})` : p.former ? "former" : name === p.name ? "exact" : "normalized"),
-        legal_form: lf === null ? "missing" : lf === p.legal_form ? "exact" : "mismatch",
+        legal_form: lf === null ? "missing" : lf === rowForm(p) ? "exact" : "mismatch",
         city: !input.address || cityCodes.size === 0 ? "missing" : cityOk ? "exact" : "mismatch",
         town:
           q.town === null || p.town == null || !cityOk
@@ -356,7 +398,8 @@ const restAfterCity = (address: string, city: City): string | null => {
 const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>): Query => {
   const on = (rule: Rule) => !off.has(rule);
   const name = nfkc(input.name);
-  const lf = legalForm(name);
+  const core = inputCore(name);
+  const lf = legalForm(name) ?? organizationForm(core);
   const address = input.address ? normalizeAddress(input.address) : "";
   const inCities = address ? citiesIn(address, cities) : [];
   const cityCodes = new Set(inCities.map((c) => c.local_government_code));
@@ -366,11 +409,11 @@ const queryOf = (input: Input, cities: readonly City[], off: ReadonlySet<Rule>):
     on,
     name,
     lf,
-    core: coreName(name),
+    core,
     cityCodes,
     town: rest === null ? null : townOf(rest),
     // legal_form: 入力に法人格があれば、法人格が同じ法人だけを一致とみなす
-    legalOk: (p) => !on("legal_form") || lf === null || lf === p.legal_form,
+    legalOk: (p) => !on("legal_form") || lf === null || lf === rowForm(p),
     cityOk: (p) => p.local_government_code !== null && cityCodes.has(p.local_government_code),
   };
 };
@@ -403,6 +446,25 @@ const confirmSite = (q: Query, exact: readonly Row[], answer: Answer): Answer =>
   return unique && top.evidence.city === "exact" && top.evidence.name !== "parent"
     ? answer
     : { ...answer, status: "candidates" };
+};
+
+/** 入力と同じ商号・法人格と市区町村を、別の法人が以前に使っていた場合は確定しない。 */
+const reviewHistory = (q: Query, exact: readonly Row[], answer: Answer): Answer => {
+  if (!q.on("historical_conflict") || answer.status !== "matched") return answer;
+  const [top] = answer.results;
+  if (
+    top.evidence.city !== "exact" ||
+    !exact.some(
+      (p) =>
+        p.historical_conflict &&
+        p.legal_entity_number === top.legal_entity_number &&
+        (p.former ?? null) === (top.former_name ?? null) &&
+        q.legalOk(p) &&
+        q.cityOk(p),
+    )
+  )
+    return answer;
+  return { ...answer, status: "candidates", historical_conflict: true };
 };
 
 /** city_match: 住所の市区町村が分かるときは、市区町村まで一致して初めて一致とみなす */
@@ -581,11 +643,67 @@ const byName = async (read: Client, q: Query, key: string): Promise<Row[]> => {
   return q.on("former_name") ? rows : rows.filter((row) => !row.former);
 };
 
-/** closed_company: 商号の本体と法人格 (住所の市区町村が分かれば市区町村も) が入力と同じ、閉鎖した法人 */
+/** 閉鎖法人の市区町村は、同名の承継先の番号を確認できるまで絞り込まない。 */
 const closedOf = async (read: Client, q: Query): Promise<Row[]> => {
   if (!q.on("closed_company") || !q.core) return [];
   const rows: Row[] = await read.closed_names.byName(q.core);
-  return rows.filter((p) => q.legalOk(p) && cityMatches(q, p));
+  return rows.filter((p) => q.legalOk(p));
+};
+
+/** 同名の閉鎖法人と取り違える場合は、存続法人への自動確定を保留する。
+ * 承継関係は番号でのみ判定する。関係が不明でも市区町村と町字が一致すれば要確認。 */
+const reviewClosed = (
+  q: Query,
+  cityOf: ReadonlyMap<string, City>,
+  answer: Answer,
+  closed: readonly Row[],
+): Answer => {
+  if (answer.status !== "matched" || !closed.length) return answer;
+  const [top, ...others] = answer.results;
+  const predecessor = (p: Row) => p.successor_legal_entity_number === top.legal_entity_number;
+  const rivals = closed
+    .filter((p) => predecessor(p) || townOk(q, p))
+    .sort(
+      (a, b) =>
+        Number(predecessor(b)) - Number(predecessor(a)) ||
+        a.legal_entity_number.localeCompare(b.legal_entity_number),
+    );
+  if (!rivals.length) {
+    // 同じ市区町村・同じ商号でも町字が異なる場合、他市の候補より前に1件だけ残す。
+    // 先頭と確定判定は維持する。別法人の承継先とは推測しない。
+    const limit = q.input.limit ?? 5;
+    if (limit === 1 || top.evidence.city !== "exact" || top.evidence.name !== "exact")
+      return answer;
+    const extra = closed
+      .filter((p) => q.cityOk(p) && p.name === q.name && townMismatch(q, p))
+      .sort((a, b) => a.legal_entity_number.localeCompare(b.legal_entity_number))[0];
+    if (!extra || answer.results.some((p) => p.legal_entity_number === extra.legal_entity_number))
+      return answer;
+    const at = answer.results.findIndex((p) => p.evidence.city !== "exact");
+    if (at < 0 && answer.results.length >= limit) return answer;
+    const results = [...answer.results];
+    const [candidate] = answerOf(q, cityOf, "candidates", answer.same_name_count, [
+      { p: extra, ed: 0, cityOk: true },
+    ]).results;
+    results.splice(at < 0 ? results.length : at, 0, candidate);
+    return { ...answer, results: results.slice(0, limit) };
+  }
+  const { results } = answerOf(
+    q,
+    cityOf,
+    "candidates",
+    answer.same_name_count,
+    rivals.map((p) => ({ p, ed: 0, cityOk: q.cityOk(p) })),
+  );
+  const ids = new Set(results.map((p) => p.legal_entity_number));
+  return {
+    ...answer,
+    status: "candidates",
+    results: [top, ...results, ...others.filter((p) => !ids.has(p.legal_entity_number))].slice(
+      0,
+      q.input.limit ?? 5,
+    ),
+  };
 };
 
 /** 商号の本体が近い法人 */
@@ -616,15 +734,29 @@ const answerByFuzzy = (
       rows.set(key, row);
     }
   }
+  // 都道府県名だけの入力では、同点の同名候補の順序だけを変える。
+  // 事業所の県から本店を推測しない。全国の同名件数と市区町村の根拠を維持する。
+  const pref =
+    q.on("prefecture_rank") && !addressIs(q, "site") && !q.cityCodes.size && q.input.address
+      ? normalizeAddress(q.input.address)
+      : null;
+  const inPrefecture = (p: Row) =>
+    !!pref &&
+    p.core === q.core &&
+    q.legalOk(p) &&
+    p.local_government_code !== null &&
+    cityOf.get(p.local_government_code)?.prefecture === pref;
   const general = topByScore(
     [...scores].map(([key, score]) => ({ row: rows.get(key)!, score })),
     q.core,
+    inPrefecture,
   );
   const local = topByScore(
     q.on("city_search") && q.cityCodes.size
       ? candidates.filtered.map((hit) => ({ row: rows.get(rowKey(hit.row))!, score: hit.score }))
       : [],
     q.core,
+    inPrefecture,
   );
   // score: 入力が商号の先頭と一致して後ろに文字が続く候補 (末尾が欠けた入力)
   const prefixed = (p: Row) =>
@@ -655,6 +787,7 @@ const answerByFuzzy = (
         Number(b.legal) - Number(a.legal) ||
         currentFirst(a.p, b.p) ||
         b.score - a.score ||
+        Number(inPrefecture(b.p)) - Number(inPrefecture(a.p)) ||
         a.p.legal_entity_number.localeCompare(b.p.legal_entity_number),
     );
   // 今の商号と旧商号の両方で候補になった法人は、前に並んだ方だけを残す
@@ -689,6 +822,32 @@ const answerByFuzzy = (
     : ranked.length > 0
       ? "candidates"
       : "not_found";
+  // 町字が違うのに法人格を省いた名前だけで確定しない。
+  // 索引では法人格を残す種類があり、文字数の差だけで同じ市区町村の候補が下位になる。
+  if (
+    q.on("omitted_form") &&
+    status === "matched" &&
+    q.lf === null &&
+    top.p.legal_form &&
+    townMismatch(q, top.p)
+  ) {
+    const rival = ranked.find(
+      (r) =>
+        r !== top &&
+        townOk(q, r.p) &&
+        !r.p.close_date &&
+        !r.p.former &&
+        r.p.legal_form === null &&
+        r.p.core !== q.core &&
+        r.p.core.slice(organizationForm(r.p.core)?.length ?? 0) === q.core,
+    );
+    if (rival)
+      return answerOf(q, cityOf, "candidates", sameCount, [
+        top,
+        rival,
+        ...ranked.slice(1).filter((r) => r !== rival),
+      ]);
+  }
   return answerOf(q, cityOf, status, sameCount, ranked);
 };
 
@@ -709,12 +868,20 @@ export const forwardMany = async (
   const exact = Promise.all(queries.map((q) => byName(read, q, q.core)));
   // 答えが決まる問い合わせでは使わないので待たない。失敗は、使う問い合わせの byText で返す
   for (const q of queries) read.exact_names.byText.terms(q.core).catch(() => {});
-  const rows = await exact;
+  const [rows, closures] = await Promise.all([
+    exact,
+    Promise.all(queries.map((q) => closedOf(read, q))),
+  ]);
   const answers: Answer[] = [];
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
     const byExact = answerByExact(q, cityOf, rows[i]);
-    const found = byExact && confirmSite(q, rows[i], byExact);
+    const closed = closures[i].filter((p) => cityMatches(q, p));
+    const review = (answer: Answer) => {
+      const active = reviewClosed(q, cityOf, answer, closures[i]);
+      return reviewHistory(q, rows[i], confirmSite(q, rows[i], active));
+    };
+    const found = byExact && review(byExact);
     const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
       by,
       status,
@@ -726,21 +893,11 @@ export const forwardMany = async (
       answers.push(found);
       continue;
     }
-    const usesOwner = q.on("prefix_owner") && q.lf === null && rows[i].length === 0;
-    const [candidates, closed, owner] = await Promise.all([
+    const [candidates, owner] = await Promise.all([
       byText(read, q),
-      closedOf(read, q),
-      usesOwner
-        ? loadPublicBodies(read).then((bodies) =>
-            ownerOf(q.core, bodies, (key) => byName(read, q, key)),
-          )
-        : null,
+      rows[i].length === 0 && closed.length === 0 ? inputOwner(read, q) : null,
     ]);
-    const answer = confirmSite(
-      q,
-      rows[i],
-      answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner),
-    );
+    const answer = review(answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner));
     note?.(kind("text", answer.status));
     answers.push(answer);
   }

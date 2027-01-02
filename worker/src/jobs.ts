@@ -13,9 +13,13 @@ import {
   database,
 } from "./assets";
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION, type Source, sourceOf } from "./attribution";
+import { expiresAt } from "./retention";
 import { CsvError, csvLine, parseCsv } from "./csv";
 import { type AddressKind, type Answer, forwardMany, loadCities } from "./forward";
 import { type Company, reverse } from "./reverse";
+import { osakaAttribution, operatorAttribution } from "./site-operator";
+import { operatorCalendar } from "./operator-assets";
+import { validSiteHeader, siteLines, emptySite, SITE_COLUMNS } from "./site-csv";
 
 /** 1 回のジョブの行数の上限 */
 export const MAX_ROWS = 100_000;
@@ -35,8 +39,7 @@ export const SEGMENT_BYTES = 4 * 1024 * 1024;
 export const MAX_SEGMENTS = MAX_ROWS / SEGMENT_ROWS + Math.ceil(MAX_BODY_BYTES / SEGMENT_BYTES);
 /** 1 つのチャンクの行数。キューの 1 回の処理で正引きする数 (/v1/forward/batch の上限と同じ) */
 export const CHUNK_ROWS = 20;
-/** 結果を返す日数。R2 のライフサイクルの規則でも同じ日数で消す (worker/README.md のデプロイ) */
-export const RETENTION_DAYS = 7;
+export { RETENTION_DAYS } from "./retention";
 /** dead letter のキューの名前 (cloudflare.config.ts) */
 export const DEAD_LETTER_QUEUE = "company-resolver-jobs-dlq";
 /** name の文字数の上限 (/v1/forward と同じ) */
@@ -66,6 +69,8 @@ export type Job = {
   segment_rows: number[];
   /** 入力の CSV の見出し */
   header: string[];
+  operator_version?: string;
+  operator_credits?: string[];
   name_column: string;
   address_column: string | null;
   /** 住所の種類。すべての行に効く。未指定なら無い */
@@ -156,6 +161,8 @@ class BodyTooLargeError extends CsvError {}
  */
 export type CreateOptions = {
   encoding: string;
+  operatorVersion?: string;
+  operatorCredits?: string[];
   nameColumn: string;
   addressColumn?: string;
   addressKind?: AddressKind;
@@ -166,20 +173,33 @@ export type CreateOptions = {
 };
 
 /**
- * CSV を読み、SEGMENT_ROWS 行・SEGMENT_BYTES までのセグメントに分割して R2 に置き、キューに積む。誤りがあれば文言を返す (R2 に置いたセグメントは保持期間で消える)
+ * CSV を読み、SEGMENT_ROWS 行・SEGMENT_BYTES までのセグメントに分割して R2 に置き、キューに積む。受け付けなかった入力は今回の書き込み分だけ削除する
  */
 export const createJob = async (
   env: JobEnv,
   body: ReadableStream<Uint8Array>,
   options: CreateOptions,
 ): Promise<Job | JobError> => {
+  const written: string[] = [];
+  let accepted = false;
   try {
-    return await readJob(env, body, options);
+    const result = await readJob(env, body, options, written);
+    accepted = !("error" in result);
+    return result;
   } catch (e) {
     if (e instanceof CsvError) {
       return { error: e.message, status: e instanceof BodyTooLargeError ? 413 : 400 };
     }
     throw e;
+  } finally {
+    if (!accepted && written.length) {
+      // 最大 MAX_SEGMENTS + 1 件。書き込みの応答が失われたキーも削除対象に含める。
+      try {
+        await env.JOBS.delete(written);
+      } catch {
+        console.error("CSV job cleanup failed. Check the R2 lifecycle rules.");
+      }
+    }
   }
 };
 
@@ -188,6 +208,8 @@ const readJob = async (
   body: ReadableStream<Uint8Array>,
   {
     encoding,
+    operatorVersion,
+    operatorCredits,
     nameColumn,
     addressColumn,
     addressKind,
@@ -195,6 +217,7 @@ const readJob = async (
     version = null,
     revision,
   }: CreateOptions,
+  written: string[],
 ): Promise<Job | JobError> => {
   const invalid = (error: string): JobError => ({ error, status: 400 });
   const id = crypto.randomUUID();
@@ -202,6 +225,10 @@ const readJob = async (
   const first = await rows.next();
   if (first.done) return invalid("The CSV is empty");
   const header = first.value;
+  if (operatorVersion && !validSiteHeader(header, nameColumn, addressColumn ?? "address"))
+    return invalid(
+      "Site jobs require unique name, address, service_code, establishment_number and as_of columns without result columns",
+    );
   const address = addressColumn ?? (header.includes("address") ? "address" : null);
   // 同じ見出しの先頭を選ぶと、依頼者の意図とは別の企業名や住所で照合してしまう。
   const unique = (column: string) =>
@@ -223,7 +250,9 @@ const readJob = async (
     if (segmentRows.length >= MAX_SEGMENTS) {
       throw new BodyTooLargeError(`The CSV is too large (at most ${MAX_SEGMENTS} segments)`);
     }
-    await env.JOBS.put(inputKey(id, segmentRows.length), JSON.stringify(segment));
+    const key = inputKey(id, segmentRows.length);
+    written.push(key);
+    await env.JOBS.put(key, JSON.stringify(segment));
     segmentRows.push(segment.length);
     segment = [];
     bytes = 0;
@@ -246,6 +275,8 @@ const readJob = async (
   const job: Job = {
     separate_candidates: true,
     id,
+    operator_version: operatorVersion,
+    operator_credits: operatorCredits,
     created_at: new Date().toISOString(),
     rows: count,
     version,
@@ -256,14 +287,10 @@ const readJob = async (
     address_column: address,
     address_kind: addressKind,
   };
-  // job.json を先に置く (チャンクの処理は job.json を読む)。キューに積めなければ job.json を消し、ジョブを作らなかったことにする
+  // キューの処理は job.json を読むので先に置く。
+  written.push(jobKey(id));
   await env.JOBS.put(jobKey(id), JSON.stringify(job));
-  try {
-    await enqueueSegments(env, job);
-  } catch (e) {
-    await env.JOBS.delete(jobKey(id));
-    throw e;
-  }
+  await enqueueSegments(env, job);
   return job;
 };
 
@@ -281,8 +308,7 @@ async function readSnapshot(env: Pick<JobEnv, "JOBS">, id: string) {
   const object = await env.JOBS.get(jobKey(id));
   if (!object) return null;
   const job = (await object.json()) as Job;
-  const expired = Date.now() - Date.parse(job.created_at) > RETENTION_DAYS * 86_400_000;
-  return expired ? null : { job, etag: object.etag };
+  return Date.now() < expiresAt(job.created_at) ? { job, etag: object.etag } : null;
 }
 
 export const loadJob = async (env: Pick<JobEnv, "JOBS">, id: string) =>
@@ -362,9 +388,18 @@ export const jobStatus = async (env: Pick<JobEnv, "JOBS">, job: Job): Promise<Jo
     rows: job.rows,
     processed_rows: done.reduce((sum, segment) => sum + segmentRows(job, segment), 0),
     created_at: job.created_at,
-    expires_at: new Date(Date.parse(job.created_at) + RETENTION_DAYS * 86_400_000).toISOString(),
+    expires_at: new Date(expiresAt(job.created_at)).toISOString(),
     source: {
       ...sourceOf(job.version ?? null, [HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION]),
+      ...(job.operator_version && {
+        operator_version: job.operator_version,
+        attribution: [
+          HOUJIN_ATTRIBUTION,
+          operatorAttribution("65"),
+          operatorAttribution("110"),
+          ...(job.operator_credits?.length ? job.operator_credits : [osakaAttribution]),
+        ].join(" / "),
+      }),
       ...(reverseVersion && { reverse_version: reverseVersion }),
     },
   };
@@ -489,8 +524,24 @@ async function restartIfChanged(
   manifest: Awaited<ReturnType<typeof loadIndex>>,
   segment: number,
   chunk?: number,
+  deadLetter = false,
 ) {
+  // 再試行後の失敗行は台帳を参照しない。台帳の障害中も元のバージョンで error を記録する。
+  let operatorCredits = job.operator_credits;
+  const operatorVersion = job.operator_version
+    ? await operatorCalendar(env).then(
+        (c) => {
+          operatorCredits = c.credits;
+          return c.version;
+        },
+        (error) => {
+          if (!deadLetter) throw error;
+          return job.operator_version;
+        },
+      )
+    : undefined;
   if (
+    job.operator_version === operatorVersion &&
     job.version &&
     job.revision &&
     job.version === manifest.sourceVersion &&
@@ -510,6 +561,8 @@ async function restartIfChanged(
       ? { ...job, restartRequired: true, pendingDispatch: undefined }
       : {
           ...job,
+          operator_version: operatorVersion,
+          operator_credits: operatorCredits,
           generation: generation + 1,
           version: manifest.sourceVersion,
           revision: manifest.revision,
@@ -541,6 +594,16 @@ export const processChunk = async (env: JobEnv, task: Task & { chunk: number }):
   const rows = await chunkRows(env, job, segment, chunk);
   // 入力が無いときは失敗にする (やり直しを使い切ると dead letter のキューで行を error にする)
   if (!rows) throw new Error(`missing input ${id}/${segment}/${chunk}`);
+  if (job.operator_version) {
+    const read = await database(files, { reads: 0, bytes: 0 }, manifest);
+    const cities = await loadCities(read);
+    const lines = await siteLines(env, job, job.operator_version, rows, (inputs) =>
+      forwardMany(read, cities, inputs),
+    );
+    await env.JOBS.put(chunkKey(runId(job), segment, chunk), lines.join(""));
+    await completeSegment(env, job, segment);
+    return;
+  }
   const nameAt = job.header.indexOf(job.name_column);
   const addressAt = job.address_column === null ? -1 : job.header.indexOf(job.address_column);
   const inputs = rows.map((row) => {
@@ -603,6 +666,7 @@ export const failMessage = async (env: JobEnv, message: JobMessage): Promise<voi
       await manifestFor(indexFiles(env), job),
       message.segment,
       message.kind === "chunk" ? message.chunk : undefined,
+      true,
     )
   )
     return;
@@ -627,6 +691,13 @@ export const failMessage = async (env: JobEnv, message: JobMessage): Promise<voi
       (segmentRowsInput
         ? sliceChunk(segmentRowsInput, chunk)
         : Array.from({ length: count }, () => []));
+    if (job.operator_version) {
+      await env.JOBS.put(
+        key,
+        rows.map((row) => csvLine([...inputValues(job, row), ...emptySite("error")])).join(""),
+      );
+      continue;
+    }
     await env.JOBS.put(
       key,
       rows.map((row) => csvLine([...inputValues(job, row), ...emptyValues(job, "error")])).join(""),
@@ -650,8 +721,11 @@ export const consumeJobs = async (batch: MessageBatch<JobMessage>, env: JobEnv):
         if (snapshot) await expandSegment(env, snapshot.job, body.segment);
       } else await processChunk(env, body);
       message.ack();
-    } catch (e) {
-      console.error(e instanceof TypeError ? "request type error" : "request failed");
+    } catch {
+      console.error("CSV job message failed", {
+        attempts: message.attempts,
+        kind: message.body?.kind,
+      });
       // dead letter のキューの処理は、R2 の一時的な失敗が収まるまで間を空けてやり直す (cloudflare.config.ts の maxRetries)
       message.retry(batch.queue === DEAD_LETTER_QUEUE ? { delaySeconds: 60 } : undefined);
     }
@@ -664,6 +738,11 @@ export const resultStream = (env: Pick<JobEnv, "JOBS">, job: Job): ReadableStrea
   let segment = -1;
   return new ReadableStream({
     async pull(controller) {
+      if (segment < 0 && job.operator_version) {
+        controller.enqueue(encoder.encode("\uFEFF" + csvLine([...job.header, ...SITE_COLUMNS])));
+        segment++;
+        return;
+      }
       if (segment < 0) {
         controller.enqueue(
           encoder.encode(`\uFEFF${csvLine([...job.header, ...resultColumns(job)])}`),

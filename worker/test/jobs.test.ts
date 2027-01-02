@@ -1,5 +1,5 @@
 import { createExecutionContext, env, getQueueResult, createMessageBatch } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { HOUJIN_ATTRIBUTION, INVOICE_ATTRIBUTION } from "../src/attribution";
 import worker, { app } from "../src/index";
@@ -64,7 +64,7 @@ describe("/v1/jobs", () => {
       const csv =
         "name,seq\n" +
         Array.from({ length: CHUNK_ROWS + 1 }, (_, i) => `株式会社クエリア,${i}\n`).join("");
-      const { id } = (await (await post(csv)).json()) as JobStatus;
+      const { id, expires_at } = (await (await post(csv)).json()) as JobStatus;
       const job = await loadJob(env, id);
       if (!job) throw Error("missing job");
       expect(job.version).toBe(LOCAL);
@@ -84,6 +84,7 @@ describe("/v1/jobs", () => {
         revision: job.revision,
         created_at: job.created_at,
       });
+      expect((await status(id)).expires_at).toBe(expires_at);
       // 遅れて書かれた旧世代の結果は進捗にも CSV にも入らない。
       await env.JOBS.put(`jobs/${id}/result/0.csv`, "obsolete");
       expect(await status(id)).toMatchObject({ status: "running", processed_rows: 0 });
@@ -499,6 +500,123 @@ describe("/v1/jobs", () => {
     await processChunk(env, { id: job.id, segment: 0, chunk: 0 });
     const text = await (await app.request(`/v1/jobs/${job.id}/result`, {}, env)).text();
     expect(text.split("\r\n")[1]).toContain(",1000000000001,");
+  });
+
+  it("保存後に応答を失っても入力を消し、保存先の例外に含まれる値をログや応答に出さない", async () => {
+    const prefix = "jobs/";
+    const keys = async () => (await env.JOBS.list({ prefix })).objects.map((o) => o.key);
+    const before = await keys();
+    const written: string[] = [];
+    const jobs = {
+      async put(key: string, data: string) {
+        await env.JOBS.put(key, data);
+        written.push(key);
+        throw new Error("test-only: " + key);
+      },
+      delete: (paths: string[]) => env.JOBS.delete(paths),
+    } as unknown as R2Bucket;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await app.request(
+        "/v1/jobs",
+        { method: "POST", body: "name\ninput\n" },
+        { ...env, JOBS: jobs },
+      );
+      expect(written).toHaveLength(1);
+      expect(await keys()).toEqual(before);
+      expect(response.status).toBe(500);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.text()).not.toContain(written[0]);
+      expect(log.mock.calls).toEqual([
+        ["API request failed", { api: "company-resolver", unavailable: false }],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("受付拒否、処理中、キーの期限切れ、進捗の応答を保存させない", async () => {
+    const invalid = await post("other\nx\n");
+    const job = await (await post("name\nx\n")).json<JobStatus>();
+    const url = "/v1/jobs/" + job.id;
+    const progress = await app.request(url, {}, env);
+    const pending = await app.request(url + "/result", {}, env);
+    const denied = await app.request(
+      url + "/result",
+      {},
+      {
+        ...env,
+        KEYS: {
+          check: async () => ({
+            ok: false as const,
+            status: 401 as const,
+            code: "key_expired" as const,
+            message: "Expired",
+          }),
+        },
+      },
+    );
+    expect([invalid.status, progress.status, pending.status, denied.status]).toEqual([
+      400, 200, 409, 401,
+    ]);
+    for (const response of [invalid, progress, pending, denied]) {
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+  });
+
+  it("受付に失敗したときは書き込んだ入力と管理情報だけ消す", async () => {
+    const keys = async () => (await env.JOBS.list({ prefix: "jobs/" })).objects.map((o) => o.key);
+    await post("name\nkeep\n");
+    const before = await keys();
+    expect(before.length).toBeGreaterThan(0);
+    const invalid = await post("name\n" + "x\n".repeat(SEGMENT_ROWS) + '"unfinished');
+    expect(invalid.status).toBe(400);
+    expect(await keys()).toEqual(before);
+    const queue = {
+      sendBatch: async () => {
+        throw Error("unavailable");
+      },
+    } as unknown as typeof env.JOB_QUEUE;
+    await expect(
+      createJob({ ...env, JOBS: env.JOBS, JOB_QUEUE: queue }, new Response("name\nx\n").body!, {
+        encoding: "utf-8",
+        nameColumn: "name",
+      }),
+    ).rejects.toThrow("unavailable");
+    expect(await keys()).toEqual(before);
+  });
+
+  it("取得期限の直前だけ結果を返し、期限以降は再配達でも処理しない", async () => {
+    const created = await post("name\nx\n");
+    expect(created.headers.get("Cache-Control")).toBe("no-store");
+    const job = await created.json<JobStatus>();
+    await processAll(job);
+    const pending = await (await post("name\nx\n")).json<JobStatus>();
+    const url = "/v1/jobs/" + job.id;
+    const end = Date.parse(job.expires_at);
+    expect(end - Date.parse(job.created_at)).toBe(7 * 86400000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(end - 1);
+    try {
+      const csv = await app.request(url + "/result", {}, env);
+      expect(csv.status).toBe(200);
+      expect(csv.headers.get("Cache-Control")).toBe("no-store");
+      await csv.text();
+      clock.mockReturnValue(end);
+      for (const path of [url, url + "/result"]) {
+        const res = await app.request(path, {}, env);
+        expect(res.status).toBe(404);
+        expect(res.headers.get("Cache-Control")).toBe("no-store");
+      }
+      clock.mockReturnValue(Date.parse(pending.expires_at));
+      const task = { kind: "segment", id: pending.id, segment: 0 } as const;
+      await consume("company-resolver-jobs", task);
+      await failMessage(env, task);
+      expect(await env.JOBS.head("jobs/" + pending.id + "/expanded/0")).toBeNull();
+      expect(await env.JOBS.head("jobs/" + pending.id + "/result/0.csv")).toBeNull();
+      expect(await env.JOBS.head("jobs/" + job.id + "/result/0.csv")).not.toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("作る回数の上限は見出しを確かめたあとに数え、超えたら 429", async () => {
