@@ -252,7 +252,7 @@ const ownerOf = async (
  * 長く一致する別会社を飛ばして短い商号に寄せないよう、最長一致を調べてから絞る。 */
 const inputOwner = async (read: Client, q: Query): Promise<Owner | null> => {
   const lookup = (key: string) => byName(read, q, key);
-  if (q.lf === null) {
+  if (!legalForm(q.name)) {
     if (!q.on("prefix_owner")) return null;
     return ownerOf(q.core, parentsOf(q.core, await loadPublicBodies(read)), lookup);
   }
