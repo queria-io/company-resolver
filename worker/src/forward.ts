@@ -588,6 +588,43 @@ const closedOf = async (read: Client, q: Query): Promise<Row[]> => {
   return rows.filter((p) => q.legalOk(p) && cityMatches(q, p));
 };
 
+/** 同名の閉鎖法人と取り違える場合は、存続法人への自動確定を保留する。
+ * 承継関係は番号でのみ判定する。関係が不明でも市区町村と町字が一致すれば要確認。 */
+const reviewClosed = (
+  q: Query,
+  cityOf: ReadonlyMap<string, City>,
+  answer: Answer,
+  closed: readonly Row[],
+): Answer => {
+  if (answer.status !== "matched" || !closed.length) return answer;
+  const [top, ...others] = answer.results;
+  const predecessor = (p: Row) => p.successor_legal_entity_number === top.legal_entity_number;
+  const rivals = closed
+    .filter((p) => predecessor(p) || townOk(q, p))
+    .sort(
+      (a, b) =>
+        Number(predecessor(b)) - Number(predecessor(a)) ||
+        a.legal_entity_number.localeCompare(b.legal_entity_number),
+    );
+  if (!rivals.length) return answer;
+  const { results } = answerOf(
+    q,
+    cityOf,
+    "candidates",
+    answer.same_name_count,
+    rivals.map((p) => ({ p, ed: 0, cityOk: q.cityOk(p) })),
+  );
+  const ids = new Set(results.map((p) => p.legal_entity_number));
+  return {
+    ...answer,
+    status: "candidates",
+    results: [top, ...results, ...others.filter((p) => !ids.has(p.legal_entity_number))].slice(
+      0,
+      q.input.limit ?? 5,
+    ),
+  };
+};
+
 /** 商号の本体が近い法人 */
 const byText = (read: Client, q: Query): Promise<TextCandidates> =>
   nameCandidates(read.exact_names.byText, q.core, {
@@ -709,12 +746,16 @@ export const forwardMany = async (
   const exact = Promise.all(queries.map((q) => byName(read, q, q.core)));
   // 答えが決まる問い合わせでは使わないので待たない。失敗は、使う問い合わせの byText で返す
   for (const q of queries) read.exact_names.byText.terms(q.core).catch(() => {});
-  const rows = await exact;
+  const [rows, closures] = await Promise.all([
+    exact,
+    Promise.all(queries.map((q) => closedOf(read, q))),
+  ]);
   const answers: Answer[] = [];
   // 1 件で多くの行を読むので、商号で決まらない問い合わせは順に処理する
   for (const [i, q] of queries.entries()) {
     const byExact = answerByExact(q, cityOf, rows[i]);
-    const found = byExact && confirmSite(q, rows[i], byExact);
+    const closed = closures[i];
+    const found = byExact && confirmSite(q, rows[i], reviewClosed(q, cityOf, byExact, closed));
     const kind = (by: QueryKind["by"], status: Status): QueryKind => ({
       by,
       status,
@@ -727,9 +768,8 @@ export const forwardMany = async (
       continue;
     }
     const usesOwner = q.on("prefix_owner") && q.lf === null && rows[i].length === 0;
-    const [candidates, closed, owner] = await Promise.all([
+    const [candidates, owner] = await Promise.all([
       byText(read, q),
-      closedOf(read, q),
       usesOwner
         ? loadPublicBodies(read).then((bodies) =>
             ownerOf(q.core, bodies, (key) => byName(read, q, key)),
@@ -739,7 +779,7 @@ export const forwardMany = async (
     const answer = confirmSite(
       q,
       rows[i],
-      answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner),
+      reviewClosed(q, cityOf, answerByFuzzy(q, cityOf, rows[i], closed, candidates, owner), closed),
     );
     note?.(kind("text", answer.status));
     answers.push(answer);

@@ -535,10 +535,70 @@ describe("/v1/forward の閉鎖した法人 (closed_company)", () => {
     expect(answers.flatMap((a) => a.results).every((c) => c.status === "active")).toBe(true);
   });
 
-  it("現存する法人だけで 1 件に決まれば、閉鎖した法人は返さない", async () => {
+  it("町字が異なる無関係な閉鎖法人は確定を妨げない", async () => {
     const answer = await forward({ name: "株式会社サンプル", address: "東京都中央区日本橋1-2" });
     expect(answer.status).toBe("matched");
     expect(answer.results.every((c) => c.status === "active" && c.close_date === null)).toBe(true);
+  });
+
+  it("同じ町字の同名法人は承継関係を推測せず保留する", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const client = {
+      ...read,
+      closed_names: {
+        byName: async (key: string) =>
+          (await read.closed_names.byName(key)).map((row) => ({
+            ...row,
+            town: townOf("日本橋1-2"),
+          })),
+      },
+    } as Client;
+    const answer = await forwardOf(client, cities, {
+      name: "株式会社サンプル",
+      address: "東京都中央区日本橋1-2",
+    });
+    expect(answer).toMatchObject({ status: "candidates", same_name_count: 1 });
+    expect(answer.results.slice(0, 2)).toMatchObject([
+      { status: "active", legal_entity_number: "1000000000017" },
+      { status: "closed", successor_legal_entity_number: null },
+    ]);
+  });
+
+  it("承継先と旧法人の番号を区別し、候補の上限や検索経路で確定判定を変えない", async () => {
+    const read = await database(assetFiles(env.ASSETS), { reads: 0, bytes: 0 });
+    const cities = await loadCities(read);
+    const input = { name: "株式会社サンプル", address: "東京都中央区日本橋1-2" };
+    const lookup = read.closed_names.byName;
+    const client = {
+      ...read,
+      closed_names: {
+        byName: async (key: string) =>
+          (await lookup(key)).map((row) => ({
+            ...row,
+            successor_legal_entity_number: "1000000000017",
+          })),
+      },
+    } as Client;
+    for (const off of [new Set<Rule>(), new Set<Rule>(["exact_first"])]) {
+      const answer = await forwardOf(client, cities, input, off);
+      expect(answer.status).toBe("candidates");
+      expect(answer.results.slice(0, 2)).toMatchObject([
+        { legal_entity_number: "1000000000017", status: "active" },
+        {
+          legal_entity_number: "1000000000019",
+          status: "closed",
+          successor_legal_entity_number: "1000000000017",
+        },
+      ]);
+      expect(answer.results.filter((p) => p.legal_entity_number === "1000000000019")).toHaveLength(
+        1,
+      );
+      expect(await forwardOf(client, cities, { ...input, limit: 1 }, off)).toMatchObject({
+        status: "candidates",
+        results: [answer.results[0]],
+      });
+    }
   });
 
   it("町字が閉鎖した法人とだけ合えば、商号が同じ現存する法人に決めない", async () => {

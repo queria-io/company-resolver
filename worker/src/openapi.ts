@@ -158,7 +158,8 @@ const schemas = {
       status: {
         type: "string",
         enum: ["matched", "ambiguous", "candidates", "not_found"],
-        description: "matched は 1 件に絞れたとき",
+        description:
+          "matched は 1 件に絞れたとき。同名の閉鎖法人の承継先番号が先頭の存続法人と一致する場合や、閉鎖法人の市区町村と町字が入力と一致する場合は candidates として確定を保留",
       },
       same_name_count: {
         type: ["integer", "null"],
