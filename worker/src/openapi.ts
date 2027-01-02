@@ -158,7 +158,13 @@ const schemas = {
       status: {
         type: "string",
         enum: ["matched", "ambiguous", "candidates", "not_found"],
-        description: "matched は 1 件に絞れたとき",
+        description:
+          "matched は 1 件に絞れたとき。同名の閉鎖法人の承継先番号が先頭の存続法人と一致する場合（別の市区町村を含む）や、閉鎖法人の市区町村と町字が入力と一致する場合は candidates として確定を保留",
+      },
+      historical_conflict: {
+        type: "boolean",
+        description:
+          "別法人が以前に同じ正規化商号・法人格と市区町村を使用し、確定を保留した場合のみ true。承継の証明ではありません。",
       },
       same_name_count: {
         type: ["integer", "null"],

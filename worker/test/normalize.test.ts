@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   coreName,
+  inputCore,
+  kanaKey,
+  organizationForm,
   legalForm,
   levenshtein,
   nfkc,
@@ -16,6 +19,38 @@ describe("normalize", () => {
     expect(legalForm(name)).toBe("株式会社");
     expect(coreName(name)).toBe("クエリアラボ");
     expect(legalForm("クエリア")).toBeNull();
+  });
+
+  it.each([
+    ["（医）", "医療法人"],
+    ["（医社）", "医療法人社団"],
+    ["（医財）", "医療法人財団"],
+    ["（学）", "学校法人"],
+    ["（福）", "社会福祉法人"],
+    ["（社福）", "社会福祉法人"],
+    ["（一社）", "一般社団法人"],
+    ["（一財）", "一般財団法人"],
+    ["（公財）", "公益財団法人"],
+  ])("先頭の略記 %s だけを索引の正式名に揃える", (short, full) => {
+    const name = short + "　みほん";
+    const core = inputCore(nfkc(name));
+    expect(core).toBe(full + "みほん");
+    expect(organizationForm(core)).toBe(full);
+    expect(kanaKey(name)).toBe(full + "ミホン");
+  });
+
+  it("登記に使われるNPO法人を別の商号に書き換えない", () => {
+    const core = inputCore(nfkc("ｎｐｏ法人みほん"));
+    expect(core).toBe("NPO法人みほん");
+    expect(organizationForm(core)).toBe("NPO法人");
+  });
+
+  it("法人格を特定できない略記や商号の途中の記号は展開しない", () => {
+    for (const name of ["(社)見本", "(財)見本", "(学)", "見本(医)", "株式会社(学)見本"]) {
+      expect(inputCore(name)).toBe(coreName(name));
+    }
+    expect(organizationForm("社会医療法人見本")).toBe("社会医療法人");
+    expect(organizationForm("公益社団法人見本")).toBe("公益社団法人");
   });
 
   it("小書きの仮名を大きい仮名に、英字を大文字に揃える", () => {
