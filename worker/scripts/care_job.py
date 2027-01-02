@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from care_regions import check_queria, keyed, master
 from local_operators import convert
+from pending_care import PENDING, check_pending
 from refresh_care import PUBLISHERS, atomic, fetch, refresh, sha, write_json
 
 SOURCE_ERRORS = (
@@ -154,7 +155,38 @@ def match(folder, inputs, today, registry, force):
         return new
 
 
-def coverage(data, states, notice, matches, errors, today):
+def reviewed_kobe(folder, watch, candidates):
+    # Only the reviewed pages of this issue can be joined. The verifier pins
+    # the PDF digest, dates, services and establishment numbers.
+    url = "https://www.city.kobe.lg.jp/documents/10369/3991gazouka.pdf"
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        pdf = Path(tmp) / "3991.pdf"
+        pdf.write_bytes(fetch(url))
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(watch / "kobe_reviewed.py"),
+                str(pdf),
+                str(candidates),
+            ],
+            timeout=60,
+            capture_output=True,
+            check=True,
+        )
+    rows = list(map(json.loads, result.stdout.splitlines()))
+    if len(rows) != 15 or any(r["source_url"] != url for r in rows):
+        raise ValueError("unexpected Kobe review output")
+    filename = "kobe-" + sha(result.stdout) + ".jsonl"
+    atomic(folder / filename, result.stdout)
+    return {
+        "published_on": max(r["published_on"] for r in rows),
+        "actions": Counter(r["action"] for r in rows),
+        "data_file": filename,
+        "rows": len(rows),
+    }
+
+
+def coverage(data, states, notice, matches, errors, today, pending=None, kobe=None):
     out = io.StringIO(newline="")
     w = csv.writer(out, lineterminator="\n")
     w.writerow(
@@ -182,12 +214,17 @@ def coverage(data, states, notice, matches, errors, today):
             "designated",
             "closed",
             "checked_on",
+            "pending_verified_on",
+            "pending_rows",
+            "pending_invalid_numbers",
         ]
     )
     for code, row in sorted(data["regions"].items()):
+        check = (pending or {}).get(code, {})
+        counts = check.get("result", {})
         s = states.get(code, {})
         files = s.get("files", [])
-        n = notice if code == "271004" else {}
+        n = notice if code == "271004" else (kobe or {}) if code == "281000" else {}
         actions = n.get("actions", {})
         w.writerow(
             [
@@ -203,6 +240,8 @@ def coverage(data, states, notice, matches, errors, today):
                 row["conformance"],
                 "review"
                 if code in errors
+                else "date_unverified"
+                if code in PENDING and not s
                 else "not_monitored"
                 if not s
                 else "match_failed"
@@ -218,7 +257,10 @@ def coverage(data, states, notice, matches, errors, today):
                 sum(f["eligible"] for f in files) if s else None,
                 matches.get("rows", {}).get(code),
                 "review"
-                if code == "271004" and "notices" in errors
+                if (code == "271004" and "notices" in errors)
+                or (code == "281000" and "kobe" in errors)
+                else "reviewed_issue"
+                if code == "281000" and n
                 else "monitored"
                 if n
                 else "not_monitored",
@@ -226,6 +268,9 @@ def coverage(data, states, notice, matches, errors, today):
                 actions.get("designated"),
                 actions.get("closed"),
                 today,
+                check.get("verified_on"),
+                counts.get("rows"),
+                len(counts["invalid_number_rows"]) if counts else None,
             ]
         )
     return out.getvalue().encode("utf-8-sig")
@@ -294,12 +339,34 @@ def run(args):
         )
     except SOURCE_ERRORS as exc:
         failure("match", exc)
+    kobe = {}
+    if args.kobe_candidates:
+        try:
+            kobe = reviewed_kobe(folder, args.watch, args.kobe_candidates)
+        except SOURCE_ERRORS as exc:
+            failure("kobe", exc)
+    pending_changes = []
+    pending_errors = {}
+    if args.pending:
+        pending_changes, pending_errors = check_pending(
+            folder, today, args.force_inventory
+        )
+        status["pending_changes"] = len(pending_changes)
     try:
         data, changes = inventory(folder, today, args.force_inventory)
         status["inventory_changes"] = len(changes)
         atomic(
             folder / "coverage.csv",
-            coverage(data, states, notices, matches, errors, today),
+            coverage(
+                data,
+                states,
+                notices,
+                matches,
+                errors,
+                today,
+                read(folder / "pending.json") if args.pending else {},
+                kobe,
+            ),
         )
     except SOURCE_ERRORS as exc:
         failure("coverage", exc)
@@ -307,6 +374,9 @@ def run(args):
         "checked_on": today.isoformat(),
         "status": status,
         "coverage_changes": changes,
+        "kobe": kobe,
+        "pending_changes": pending_changes,
+        "pending_errors": pending_errors,
         "errors": errors,
         "notices": notices,
         "matches": matches,
@@ -315,6 +385,8 @@ def run(args):
         },
     }
     old = read(folder / "summary.json")
+    if kobe and kobe != old.get("kobe"):
+        status["kobe"] = "reviewed"
     if matches and old.get("matches", {}).get("sha256") != matches["sha256"]:
         status["candidates"] = "rebuilt"
     report["recovered"] = sorted(set(old.get("errors", {})) - errors.keys())
@@ -323,6 +395,7 @@ def run(args):
         print(json.dumps(report, ensure_ascii=False), file=stream)
     if (
         errors
+        or pending_errors != old.get("pending_errors", {})
         or report["recovered"]
         or not args.quiet
         or any(v not in ("unchanged", "verified", 0) for v in status.values())
@@ -339,9 +412,12 @@ if __name__ == "__main__":
     p.add_argument("state", type=Path)
     p.add_argument("--watch", type=Path, help="company-watch script directory")
     p.add_argument("--registry", type=Path, help="precomputed local-names.sql CSV")
-    for flag in ("force", "force-inventory", "quiet"):
+    for flag in ("force", "force-inventory", "quiet", "pending"):
         p.add_argument("--" + flag, action="store_true")
+    p.add_argument("--kobe-candidates", type=Path)
     args = p.parse_args()
+    if args.kobe_candidates and not args.watch:
+        p.error("--kobe-candidates requires --watch")
     os.umask(0o077)
     args.state.mkdir(parents=True, exist_ok=True)
     with (args.state / "lock").open("a") as lock:
